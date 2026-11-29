@@ -6,13 +6,15 @@ O projeto busca oferecer um ambiente onde criadores possam publicar e gerenciar 
 
 ## Status
 
-**Em desenvolvimento — MVP**
+**Em desenvolvimento — escopo funcional do backend MVP implementado**
 
 A primeira fase do Metopa utiliza infraestrutura local, sem dependência de serviços cloud pagos.
 
-O backend possui atualmente **441 testes automatizados aprovados na última validação local**, realizada em 21 de novembro de 2026 com `./mvnw clean verify`.
+O backend possui atualmente **495 testes automatizados aprovados na última validação local**, realizada em 28 de novembro de 2026 com `./scripts/test-backend.sh`, que executa `./mvnw clean verify` em um ambiente de testes isolado.
 
-A suíte cobre regras de domínio, persistência, autenticação, autorização, APIs HTTP, armazenamento de arquivos, transações, concorrência, descoberta pública e moderação administrativa.
+As funcionalidades planejadas para o backend MVP estão implementadas e validadas localmente. A integração da última etapa à branch `main` depende da revisão do Pull Request e da aprovação do CI. A implementação do frontend permanece pendente.
+
+A suíte cobre regras de domínio, persistência, autenticação, autorização, APIs HTTP, armazenamento de arquivos, transações, concorrência, descoberta pública, moderação administrativa e reconciliação de arquivos órfãos.
 
 O projeto possui integração contínua com GitHub Actions para validar Pull Requests e alterações integradas à branch `main`.
 
@@ -30,7 +32,7 @@ O projeto possui integração contínua com GitHub Actions para validar Pull Req
 
 ### Persistência e infraestrutura
 
-- PostgreSQL 18
+- PostgreSQL 18.6
 - Flyway
 - Docker Compose
 - Armazenamento de arquivos em filesystem local
@@ -38,6 +40,7 @@ O projeto possui integração contínua com GitHub Actions para validar Pull Req
 ### Desenvolvimento e testes
 
 - Maven Wrapper
+- Script Bash para preparação e execução dos testes locais
 - JUnit
 - Mockito
 - Spring Test
@@ -60,7 +63,8 @@ metopa
 ├── library
 ├── reading
 ├── media
-└── moderation
+├── moderation
+└── reconciliation
 ```
 
 | Módulo | Responsabilidade |
@@ -72,12 +76,15 @@ metopa
 | `reading` | Registro e consulta do progresso de leitura |
 | `media` | Abstração para armazenamento de arquivos binários |
 | `moderation` | Denúncias, análise administrativa, decisões, restrições, restaurações e auditoria |
+| `reconciliation` | Inventário e reconciliação manual de arquivos órfãos, com proteção contra uploads concorrentes |
 
-O Spring Modulith é utilizado para verificar os limites e as dependências entre os módulos.
+O Spring Modulith é utilizado para verificar os limites e as dependências entre os módulos. O projeto utiliza o starter core, o suporte de runtime e o starter de testes. O starter JPA de eventos do Spring Modulith não é utilizado, pois o MVP não depende de um registro persistente de publicação de eventos. A persistência de domínio continua utilizando Spring Data JPA / Hibernate.
 
 Os dados estruturados são persistidos no PostgreSQL. Arquivos binários, como páginas e capas, são armazenados separadamente através da abstração `BinaryStorage`.
 
 O identificador interno de armazenamento (`storageKey`) não é exposto pelos endpoints públicos.
+
+O módulo `reconciliation` depende das interfaces públicas de `media`, `catalog` e `publication` para identificar arquivos sem referência no banco. A execução ocorre por CLI, com o profile `reconciliation`, sem inicializar o servidor HTTP. A exclusão é coordenada com os uploads através de PostgreSQL Advisory Locks transacionais.
 
 A descoberta pública utiliza consultas paginadas no PostgreSQL, com filtros aplicados antes da paginação. Os resultados são ordenados pela atualização mais recente de um installment publicado.
 
@@ -171,12 +178,25 @@ A restauração administrativa não elimina o histórico da denúncia. Uma denú
 - Restrições de integridade no PostgreSQL.
 - Bloqueio pessimista para coordenar operações concorrentes.
 - Exclusão física de arquivos somente após commit nas operações de remoção.
-- Compensação de uploads de páginas em caso de rollback.
+- Compensação de uploads de capas e páginas em caso de rollback.
 - Preservação de registros e arquivos em transações revertidas.
 - Consultas SQL paginadas para descoberta pública, com filtros e contagem de resultados no banco de dados.
 - Persistência transacional das decisões de moderação e alterações de visibilidade.
 - Auditoria persistente das ações administrativas.
 - Rejeição de transições inválidas sem persistir alterações parciais.
+
+### Reconciliação de arquivos órfãos
+
+- Inventário determinístico de arquivos regulares gerenciados pelo `BinaryStorage`.
+- Identificação de arquivos sem referência persistida como capa ou página, inclusive em obras restritas e installments em `DRAFT`.
+- Preservação de arquivos referenciados e exclusão de arquivos não gerenciados do inventário de candidatos.
+- Execução manual pelo profile `reconciliation`, sem endpoint HTTP ou agendamento automático.
+- Modo `dry-run` como padrão, sem exclusão de arquivos.
+- Modo `delete` explícito, com novo inventário e consulta das referências sob lock exclusivo.
+- Coordenação com uploads concorrentes através de locks compartilhados e exclusivos no PostgreSQL.
+- Possibilidade de repetir a reconciliação após falhas, com reavaliação dos candidatos.
+
+A reconciliação trata arquivos físicos sem referência no banco, incluindo resíduos de falhas de compensação. Não restaura arquivos ausentes nem modifica referências persistidas.
 
 ## Requisitos
 
@@ -185,6 +205,7 @@ Para executar o projeto localmente:
 - JDK 25
 - Docker
 - Docker Compose
+- Bash (para o script de testes locais em macOS ou Linux)
 
 O Maven Wrapper está incluído no repositório, portanto não é necessário instalar o Maven globalmente.
 
@@ -229,6 +250,75 @@ docker compose down
 ```
 
 Esse comando encerra os containers sem remover o volume persistente do PostgreSQL.
+
+### 4. Executar a reconciliação de arquivos órfãos
+
+A reconciliação utiliza a mesma configuração de banco e armazenamento do ambiente que será reconciliado. Por padrão, o armazenamento local utiliza `storage/`, relativo ao diretório de execução. O caminho pode ser configurado com `metopa.storage.root`.
+
+**Atenção:** o banco de dados e o diretório de armazenamento devem pertencer ao mesmo ambiente. Nunca utilize o banco `metopa_test` ou `metopa_ci` para reconciliar o armazenamento de desenvolvimento ou de produção. Uma combinação incorreta pode classificar arquivos válidos como órfãos e causar perda de dados no modo `delete`.
+
+Com o PostgreSQL local em execução, na raiz do projeto e com a configuração de desenvolvimento correspondente ao diretório `storage/`, execute a simulação:
+
+```bash
+./mvnw spring-boot:run \
+  -Dspring-boot.run.profiles=reconciliation \
+  -Dspring-boot.run.arguments="--metopa.storage.root=storage --metopa.reconciliation.mode=dry-run"
+```
+
+O modo `dry-run` é o padrão quando `metopa.reconciliation.mode` não é definido. Ele lista os candidatos sem excluir arquivos. Como não adquire o lock exclusivo, pode identificar temporariamente arquivos de uploads ainda não confirmados pelo banco. O resultado não é uma autorização permanente para excluir os caminhos listados.
+
+Exemplo de saída:
+
+```text
+Dry-run completed. Candidates: 1
+Candidate: covers/<workId>/<fileId>
+```
+
+Somente após verificar a correspondência entre banco e armazenamento, revisar o resultado da simulação e garantir um backup adequado, execute a exclusão intencional:
+
+```bash
+./mvnw spring-boot:run \
+  -Dspring-boot.run.profiles=reconciliation \
+  -Dspring-boot.run.arguments="--metopa.storage.root=storage --metopa.reconciliation.mode=delete"
+```
+
+O modo `delete` adquire um lock exclusivo transacional, refaz a identificação dos candidatos e processa apenas os arquivos sem referência. Uploads que utilizam o guard compartilhado aguardam a liberação do lock. Uma falha interrompe o processamento; exclusões físicas já realizadas não são revertidas pelo rollback do banco.
+
+#### Execução pelo JAR
+
+Após a validação completa descrita na seção [Testes](#testes), o JAR executável estará disponível em `target/metopa-0.0.1-SNAPSHOT.jar`.
+
+O JAR pode utilizar uma conexão JDBC configurada explicitamente. O exemplo abaixo executa apenas o `dry-run` no ambiente local de desenvolvimento, recuperando as credenciais do container sem exibi-las. Execute na raiz do projeto, com o PostgreSQL ativo e somente se `storage/` corresponder ao banco `metopa`:
+
+```bash
+(
+    set -e
+
+    DB_USER=$(docker compose exec -T postgres sh -c \
+      'printf %s "$POSTGRES_USER"')
+    DB_PASSWORD=$(docker compose exec -T postgres sh -c \
+      'printf %s "$POSTGRES_PASSWORD"')
+
+    test -n "$DB_USER"
+    test -n "$DB_PASSWORD"
+
+    export SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/metopa
+    export SPRING_DATASOURCE_USERNAME="$DB_USER"
+    export SPRING_DATASOURCE_PASSWORD="$DB_PASSWORD"
+    export SPRING_DOCKER_COMPOSE_ENABLED=false
+
+    java -jar target/metopa-0.0.1-SNAPSHOT.jar \
+      --spring.profiles.active=reconciliation \
+      --metopa.storage.root=storage \
+      --metopa.reconciliation.mode=dry-run
+)
+```
+
+Para uma exclusão intencional pelo JAR, o modo correspondente é `--metopa.reconciliation.mode=delete`, sujeito às mesmas verificações e precauções descritas acima.
+
+A execução encerra o contexto Spring após a conclusão, sem iniciar o servidor HTTP e sem encerrar o container PostgreSQL. Uma execução bem-sucedida retorna código de saída `0`; modos inválidos ou falhas de processamento resultam em erro. A inicialização pode aplicar migrations pendentes, inclusive no modo `dry-run`.
+
+A implementação, as condições de segurança e as limitações da reconciliação estão descritas em [Arquitetura](docs/ARCHITECTURE.md).
 
 ## API HTTP
 
@@ -380,38 +470,56 @@ O Metopa utiliza testes unitários e de integração para validar regras de neg�
 
 ### Executando os testes
 
-Durante o desenvolvimento, para executar a suíte de testes:
+Os testes de integração utilizam PostgreSQL real. O ambiente local de testes utiliza um banco exclusivo (`metopa_test`) na mesma instância PostgreSQL do desenvolvimento, sem necessidade de um segundo container.
+
+| Recurso | Desenvolvimento local | Testes locais | CI |
+|---------|----------------------|---------------|----|
+| Banco | `metopa` | `metopa_test` | `metopa_ci` |
+| Storage padrão | `storage/` | `target/test-storage/` | `target/test-storage/` |
+| Ciclo de vida do banco | Persistente | Recriado antes de cada execução do script | Temporário |
+
+Os testes que precisam de um diretório específico podem sobrescrever `metopa.storage.root`. Os diretórios de testes ficam em `target/` ou em diretórios temporários isolados, conforme o cenário.
+
+Com o PostgreSQL em execução, utilize o script versionado para executar a validação completa antes de abrir um Pull Request:
 
 ```bash
-./mvnw clean test
+./scripts/test-backend.sh
 ```
 
-Para executar uma classe específica:
+**Atenção:** o script exclui e recria integralmente o banco `metopa_test` a cada execução. Esse banco deve conter somente dados descartáveis de testes. Não execute duas instâncias do script simultaneamente e não utilize o banco de testes em outra aplicação durante sua execução.
+
+O script verifica a disponibilidade do PostgreSQL, valida o nome do banco de desenvolvimento, recupera as credenciais do container, recria exclusivamente o banco de testes, configura o datasource e executa `./mvnw clean verify`. O Flyway reconstrói o schema e o Maven remove os artefatos anteriores de `target/`, executa os testes e empacota a aplicação.
+
+Para executar uma classe específica, também com recriação do banco de testes:
+
+```bash
+./scripts/test-backend.sh OrphanFileReconciliationIntegrationTests
+```
+
+Nesse caso, o script executa `./mvnw clean test` com o filtro `-Dtest` da classe informada. O script aceita apenas um nome de classe opcional e propaga o código de saída do Maven.
+
+Testes unitários que não dependem do banco podem ser executados diretamente pelo Maven, sem recriar o PostgreSQL:
 
 ```bash
 ./mvnw -Dtest=PublicationServiceTests test
 ```
 
-Para executar um único método de teste:
+Para executar apenas um método de teste unitário:
 
 ```bash
-./mvnw -Dtest=AdminModerationResolveIntegrationTests#shouldRestoreRestrictedWorkUsingRealAdminSession test
+./mvnw '-Dtest=PublicationServiceTests#shouldCreatePageForWorkOwner' test
 ```
 
-Antes de abrir um Pull Request, a validação completa recomendada é:
+A execução direta de testes de integração pelo Maven ou pela IDE exige configuração explícita do datasource de testes e suas credenciais. A integração automática com Docker Compose está desabilitada em `src/test/resources/application.properties` para evitar que a conexão do container substitua o datasource de testes. O script local fornece as credenciais sem armazená-las no código-fonte.
 
-```bash
-./mvnw clean verify
-```
-
-Esse comando executa as fases do Maven até `verify`, incluindo testes e empacotamento da aplicação.
+A recriação do banco elimina o acúmulo de dados entre execuções do script, mas não garante isolamento individual de todos os testes dentro da mesma suíte. O GitHub Actions utiliza seu próprio banco temporário e não executa o script local.
 
 ### Última validação local
 
-Resultado de `./mvnw clean verify` em **21 de novembro de 2026**:
+Resultado de `./scripts/test-backend.sh` (`./mvnw clean verify`) em **28 de novembro de 2026**:
 
 ```text
-Tests run: 441
+Tests run: 495
 Failures: 0
 Errors: 0
 Skipped: 0
@@ -419,7 +527,11 @@ Skipped: 0
 BUILD SUCCESS
 ```
 
-A execução confirmou a compilação do projeto, a aprovação dos testes e a geração do JAR executável do Spring Boot.
+A execução confirmou a compilação do projeto, a aprovação dos testes e a geração do JAR executável do Spring Boot, com código de saída `0`, duração total de 2 min 55 s e artefato de aproximadamente 60 MB.
+
+A validação anterior, em 21 de novembro de 2026, registrou 441 testes aprovados. A nova suíte possui 54 testes adicionais em relação àquela validação.
+
+A reconciliação também foi validada operacionalmente através de seis execuções via Maven: simulação com inventário vazio, simulação com candidatos, exclusão, repetição da exclusão, rejeição de modo inválido e utilização do modo padrão. A execução direta pelo JAR foi validada em `dry-run`, utilizando o banco de testes e um diretório temporário com arquivos sintéticos: um candidato identificado, nenhum arquivo removido e código de saída `0`. O modo `delete` foi validado via Maven e por testes de integração, não diretamente pelo JAR.
 
 A suíte cobre:
 
@@ -440,6 +552,10 @@ A suíte cobre:
 - Rejeição de operações duplicadas e transições inválidas.
 - Rollback de operações administrativas.
 - Bloqueio e restauração do acesso público a obras publicadas.
+- Inventário determinístico de arquivos gerenciados e rejeição de caminhos e links simbólicos inválidos.
+- Identificação e exclusão de arquivos órfãos, preservação de referências persistidas e repetição após falhas.
+- Coordenação entre uploads e reconciliação através de PostgreSQL Advisory Locks.
+- Execução do runner de reconciliação e configuração do profile e dos modos de operação.
 - Verificação da modularidade com Spring Modulith.
 
 Os testes de integração que dependem do banco exigem o PostgreSQL disponível.
@@ -459,7 +575,7 @@ O workflow utiliza:
 - Maven Wrapper.
 - Execução de `./mvnw -B -ntp clean verify`.
 
-O workflow valida os testes automatizados e o empacotamento do backend em um ambiente de integração contínua.
+O workflow valida os testes automatizados e o empacotamento do backend em um ambiente de integração contínua. O datasource utiliza o banco temporário `metopa_ci`, configurado por variáveis de ambiente, com a integração automática do Docker Compose desabilitada. Essa configuração substitui a URL de testes locais. A aprovação do CI para as alterações de reconciliação ainda depende da validação do Pull Request.
 
 A branch `main` possui proteção por regras do GitHub, exigindo Pull Request e aprovação da verificação automatizada do backend antes da integração das alterações.
 
@@ -494,6 +610,8 @@ A implementação da moderação mínima introduziu as migrations V11–V18:
 
 As constraints do PostgreSQL complementam as validações realizadas pelas entidades e serviços da aplicação.
 
+A reconciliação de arquivos órfãos não introduz migrations: utiliza as referências existentes de capas e páginas e locks transacionais disponibilizados pelo PostgreSQL. O schema permanece na versão V18.
+
 As decisões de persistência e integridade estão descritas em [Arquitetura](docs/ARCHITECTURE.md).
 
 ## Segurança
@@ -515,10 +633,16 @@ As principais medidas implementadas incluem:
 - Validação de transições administrativas de estado.
 - Registro persistente de auditoria das ações de moderação.
 - Respostas HTTP apropriadas para falhas de autenticação, autorização e regras de negócio.
+- Validação de chaves de armazenamento canônicas e rejeição de links simbólicos nos componentes de caminhos gerenciados.
+- Restrição do inventário de reconciliação a arquivos regulares com chaves no formato gerenciado.
+- Reconciliação manual, sem endpoint HTTP, com `dry-run` como padrão e exclusão somente mediante modo explícito `delete`.
+- Coordenação transacional da exclusão de arquivos órfãos com os uploads que utilizam `StorageOperationGuard`.
 
 A restrição de visibilidade não exclui a obra ou seu conteúdo armazenado.
 
 Quando uma obra é restaurada, seu conteúdo publicado pode voltar a ser disponibilizado pelos endpoints públicos, preservando o histórico de moderação.
+
+A execução da reconciliação deve ser restrita a operadores com acesso confiável ao ambiente. Os caminhos de armazenamento são validados, mas o filesystem e seus diretórios ancestrais precisam permanecer sob controle de processos confiáveis; a validação não elimina todos os riscos de alterações concorrentes externas no filesystem. O lock de armazenamento coordena os participantes que utilizam o mesmo banco e respeitam o protocolo de locking. Antes de qualquer exclusão, confirme a correspondência entre banco e storage.
 
 ## Roadmap do MVP
 
@@ -531,7 +655,9 @@ O desenvolvimento prioriza a conclusão do backend antes da implementação da i
 - [x] Combinação dos filtros de título e gênero.
 - [x] Moderação mínima.
 - [x] Restrição e restauração administrativa de obras.
-- [ ] Reconciliação de arquivos órfãos após falhas de compensação.
+- [x] Reconciliação de arquivos órfãos após falhas de compensação.
+
+O escopo funcional planejado para o backend MVP está implementado e validado localmente. A conclusão da integração depende da revisão, do CI e do merge da última etapa.
 
 ### Frontend
 
@@ -551,8 +677,8 @@ A documentação técnica detalhada é organizada nos seguintes arquivos:
 | Documento | Conteúdo |
 |-----------|----------|
 | [API](docs/API.md) | Endpoints, payloads, autenticação, filtros, paginação, respostas HTTP e regras de acesso |
-| [Arquitetura](docs/ARCHITECTURE.md) | Módulos, decisões arquiteturais, persistência, segurança, armazenamento, transações e consistência |
-| [Testes](docs/TESTING.md) | Estratégia de testes, cobertura funcional, integração, rollback, concorrência, moderação e CI |
+| [Arquitetura](docs/ARCHITECTURE.md) | Módulos, decisões arquiteturais, persistência, segurança, armazenamento, transações, consistência e reconciliação |
+| [Testes](docs/TESTING.md) | Estratégia de testes, cobertura funcional, integração, rollback, concorrência, moderação, reconciliação, ambiente isolado e CI |
 
 O README apresenta a visão geral do projeto. Os documentos técnicos detalham os contratos, as decisões arquiteturais e os cenários de validação.
 

@@ -5,6 +5,7 @@ import metopa.catalog.WorkVisibility;
 import metopa.catalog.internal.Work;
 import metopa.catalog.internal.WorkRepository;
 import metopa.media.BinaryStorage;
+import metopa.media.StorageOperationGuard;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
@@ -26,14 +27,18 @@ public class CatalogService {
 
     private final WorkDeletionGuard workDeletionGuard;
 
+    private final StorageOperationGuard storageOperationGuard;
+
     public CatalogService(
             WorkRepository repository,
             BinaryStorage binaryStorage,
-            WorkDeletionGuard workDeletionGuard
+            WorkDeletionGuard workDeletionGuard,
+            StorageOperationGuard storageOperationGuard
     ) {
         this.repository = repository;
         this.binaryStorage = binaryStorage;
         this.workDeletionGuard = workDeletionGuard;
+        this.storageOperationGuard = storageOperationGuard;
     }
 
     @Transactional
@@ -147,6 +152,10 @@ public class CatalogService {
 
         String previousStorageKey =
                 work.getCoverStorageKey();
+
+        // Prevent reconciliation from running while
+        // the new cover is being stored and committed.
+        storageOperationGuard.lockForUpload();
 
         String storageKey =
                 binaryStorage.store(
@@ -409,5 +418,10 @@ public class CatalogService {
                 );
 
         work.restoreVisibility();
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> findReferencedCoverStorageKeys() {
+        return repository.findReferencedCoverStorageKeys();
     }
 }

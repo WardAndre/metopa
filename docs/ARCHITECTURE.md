@@ -1,6 +1,6 @@
 # Metopa — Arquitetura
 
-Documentação da arquitetura do backend do Metopa, incluindo organização modular, responsabilidades dos módulos, comunicação entre domínios, persistência, descoberta pública, moderação administrativa, segurança, concorrência e consistência entre PostgreSQL e filesystem.
+Documentação da arquitetura do backend do Metopa, incluindo organização modular, responsabilidades dos módulos, comunicação entre domínios, persistência, descoberta pública, moderação administrativa, segurança, concorrência, consistência entre PostgreSQL e filesystem e reconciliação de arquivos órfãos.
 
 O documento descreve as decisões adotadas durante o desenvolvimento do MVP, as garantias oferecidas pela implementação atual e suas limitações conhecidas.
 
@@ -24,14 +24,14 @@ A infraestrutura do MVP é executada localmente, sem dependência obrigatória d
 | Segurança | Spring Security | Sessões, autenticação, autorização por papéis e CSRF |
 | Validação | Bean Validation | Validação dos contratos de entrada |
 | Persistência | Spring Data JPA / Hibernate | Mapeamento e acesso aos dados relacionais |
-| Banco de dados | PostgreSQL 18 | Persistência, integridade e consultas públicas |
+| Banco de dados | PostgreSQL 18.6 | Persistência, integridade e consultas públicas |
 | Migrações | Flyway | Evolução versionada do schema |
 | Armazenamento binário | Filesystem local | Armazenamento físico de páginas e capas |
 | Infraestrutura local | Docker Compose | Execução do PostgreSQL |
 | Build | Maven Wrapper | Compilação, execução, testes e empacotamento |
 | Integração contínua | GitHub Actions | Validação automatizada do backend |
 
-O backend inclui os domínios de identidade, catálogo, publicação, biblioteca, leitura, armazenamento binário e moderação administrativa.
+O backend inclui os domínios de identidade, catálogo, publicação, biblioteca, leitura, armazenamento binário, moderação administrativa e reconciliação de arquivos órfãos.
 
 O MVP prioriza a implementação e a validação do backend antes do desenvolvimento da interface.
 
@@ -52,6 +52,10 @@ Essa escolha permite:
 O uso de um monólito modular não elimina a necessidade de definir fronteiras arquiteturais.
 
 As dependências entre módulos Java são verificadas por testes utilizando Spring Modulith.
+
+O projeto mantém `spring-modulith-starter-core`, `spring-modulith-runtime` e `spring-modulith-starter-test`. O `spring-modulith-starter-jpa` foi removido porque a aplicação não utiliza o registro persistente de publicação de eventos do Modulith. Sua configuração introduzia uma dependência de uma tabela de eventos inexistente (`event_publication`), observada durante o encerramento do CLI.
+
+Essa decisão não remove a persistência de domínio baseada em Spring Data JPA / Hibernate nem a verificação das fronteiras modulares. Caso o projeto passe a depender de publicação durável de eventos, a configuração e as migrations necessárias deverão ser avaliadas explicitamente.
 
 ### Por que não microsserviços?
 
@@ -91,7 +95,8 @@ metopa
 ├── library
 ├── reading
 ├── media
-└── moderation
+├── moderation
+└── reconciliation
 ```
 
 Cada módulo concentra responsabilidades pertencentes ao seu domínio.
@@ -216,6 +221,8 @@ Ele não altera diretamente a entidade JPA `Work`.
 
 A restrição não exclui os registros ou arquivos associados à obra.
 
+Para a reconciliação, `CatalogService.findReferencedCoverStorageKeys()` disponibiliza as chaves de todas as capas referenciadas, sem aplicar filtros de visibilidade ou publicação. O repository interno consulta somente as chaves não nulas.
+
 ### 3.3. Publication
 
 Responsável pelo conteúdo publicado nas obras e pela descoberta pública.
@@ -267,6 +274,8 @@ A classe `PublicationWorkDeletionGuard`, localizada em `publication.internal`, i
 Essa implementação consulta `InstallmentRepository.existsByWorkId()`.
 
 O repository permanece encapsulado em `publication.internal`.
+
+Para a reconciliação, `PublicationService.findReferencedPageStorageKeys()` disponibiliza as chaves de todas as páginas persistidas, incluindo páginas de installments `DRAFT` e `PUBLISHED`, de obras públicas ou restritas. O acesso ao `PageRepository` continua encapsulado em `publication`.
 
 #### Responsabilidade pela descoberta pública
 
@@ -359,7 +368,9 @@ Principais operações:
 - recuperar conteúdo pela chave;
 - excluir conteúdo;
 - tratar de forma idempotente a exclusão de arquivos inexistentes;
-- proteger leituras e exclusões contra caminhos fora da raiz configurada.
+- validar chaves e caminhos utilizados pelas operações de armazenamento;
+- listar arquivos regulares gerenciados através de `listKeys()`, sem seguir links simbólicos;
+- coordenar uploads e reconciliação por meio de `StorageOperationGuard`.
 
 A implementação atual utiliza o filesystem local.
 
@@ -375,7 +386,7 @@ O módulo `media` não decide:
 
 Essas regras pertencem aos módulos responsáveis pelos respectivos domínios.
 
-O módulo `media` permanece responsável somente pelas operações de armazenamento físico.
+O módulo `media` permanece responsável pelas operações de armazenamento físico e pelo mecanismo de coordenação de acesso ao storage. Não determina quais chaves possuem referências de domínio nem decide quais arquivos são órfãos.
 
 ### 3.7. Moderation
 
@@ -538,6 +549,33 @@ A identificação do administrador é obtida a partir da sessão autenticada.
 
 Essa identidade é utilizada nos registros de auditoria.
 
+### 3.8. Reconciliation
+
+Responsável pela identificação e limpeza manual de arquivos binários gerenciados sem referência persistida.
+
+Componentes:
+
+```text
+reconciliation
+├── OrphanFileReconciliationService
+├── OrphanFileReconciliationRunner
+└── package-info.java
+```
+
+O módulo declara dependências permitidas de `media`, `catalog` e `publication` no `package-info.java`.
+
+| Dependência | Responsabilidade utilizada |
+|------------|---------------------------|
+| `media` | Inventário, exclusão física e coordenação de acesso ao storage |
+| `catalog` | Chaves de capas referenciadas |
+| `publication` | Chaves de páginas referenciadas |
+
+O serviço calcula os candidatos a partir das APIs públicas dos módulos, sem acessar seus repositories ou entidades diretamente. Os estados de visibilidade e publicação não participam do critério de identificação de órfãos.
+
+O runner é ativado somente pelo profile `reconciliation`. Não há controller HTTP, agendamento automático, fila persistente de limpeza ou nova entidade de domínio para essa operação.
+
+A implementação é detalhada na seção 10.9.
+
 ## 4. Comunicação entre módulos
 
 As interações entre módulos utilizam interfaces e APIs expostas pelos próprios módulos.
@@ -563,6 +601,7 @@ Publication
     |      verifica propriedade
     |
     +----> Media
+    |      adquire lock compartilhado
     |      armazena arquivo
     |      retorna storageKey
     |
@@ -574,7 +613,7 @@ O módulo `publication` coordena a operação.
 
 O catálogo fornece as informações de propriedade.
 
-O módulo `media` realiza o armazenamento.
+O módulo `media` fornece o lock transacional compartilhado e realiza o armazenamento.
 
 O PostgreSQL mantém o registro e a referência.
 
@@ -837,7 +876,7 @@ Esse acoplamento deve permanecer documentado quando o schema evoluir.
 
 ## 5. Persistência
 
-O Metopa utiliza PostgreSQL 18 como banco de dados relacional.
+O Metopa utiliza PostgreSQL 18.6 como banco de dados relacional.
 
 O acesso aos dados é realizado por Spring Data JPA e Hibernate, complementado por consultas SQL nativas quando necessário.
 
@@ -1119,6 +1158,19 @@ A restauração modifica a visibilidade, mas preserva a decisão da denúncia.
 
 O banco mantém o histórico da moderação independentemente da disponibilidade pública atual da obra.
 
+### 5.6. Referências de armazenamento para reconciliação
+
+A reconciliação utiliza os registros existentes no PostgreSQL, sem tabela própria de inventário ou de tarefas pendentes.
+
+Os serviços de domínio fornecem listas de chaves por consultas de leitura:
+
+| API do módulo | Origem |
+|---------------|--------|
+| `CatalogService.findReferencedCoverStorageKeys()` | `Work.coverStorageKey`, quando não nula |
+| `PublicationService.findReferencedPageStorageKeys()` | `Page.storageKey` |
+
+As consultas abrangem todas as referências, sem limitar os resultados a obras públicas ou installments publicados. O serviço de reconciliação reúne as chaves em um conjunto para verificar a existência de referências a cada arquivo gerenciado.
+
 ## 6. Migrations
 
 O Flyway é responsável pelo versionamento do schema PostgreSQL.
@@ -1129,7 +1181,7 @@ Arquivos:
 src/main/resources/db/migration/
 ```
 
-As migrations existentes até a conclusão da moderação mínima são:
+As migrations existentes permanecem as mesmas após a implementação da reconciliação:
 
 ```text
 V1__create_user_account.sql
@@ -1216,6 +1268,10 @@ WORK_RESTORED
 Esse evento registra a restauração administrativa de uma obra.
 
 A ação não substitui a decisão original da denúncia.
+
+### Reconciliação e versão do schema
+
+A reconciliação reutiliza as referências de capas e páginas existentes e os advisory locks nativos do PostgreSQL. Não foi necessária uma migration V19. O schema permanece na versão V18.
 
 ### Política de evolução do schema
 
@@ -1366,7 +1422,7 @@ Se a obra possuir installments publicados, seu conteúdo poderá voltar a ser di
 
 A restauração não modifica retroativamente a decisão administrativa original.
 
-## 8. Concorrência e bloqueio pessimista
+## 8. Concorrência, bloqueio pessimista e advisory locks
 
 O Metopa utiliza bloqueios pessimistas no PostgreSQL para coordenar operações concorrentes sobre o mesmo installment, obra ou denúncia.
 
@@ -1574,6 +1630,43 @@ A coordenação pressupõe que outros fluxos de escrita respeitem os mecanismos 
 
 Testes concorrentes demonstram os cenários exercitados, mas não garantem ausência de todas as condições de corrida possíveis.
 
+### 8.11. Coordenação entre uploads e reconciliação
+
+O bloqueio pessimista de uma entidade não é suficiente para coordenar a varredura global do storage. Um arquivo pode existir fisicamente enquanto sua referência ainda não está visível a outras transações.
+
+`StorageOperationGuard`, fornecido por `media`, utiliza PostgreSQL Advisory Locks associados à transação. Os dois tipos de lock utilizam a mesma chave composta, com namespace `0x4D45544F` e identificador `1`.
+
+| Operação | Método | Função PostgreSQL |
+|----------|--------|-------------------|
+| Upload de capa ou página | `lockForUpload()` | `pg_advisory_xact_lock_shared` |
+| Reconciliação em modo `delete` | `lockForReconciliation()` | `pg_advisory_xact_lock` |
+
+Ambos os métodos exigem uma transação existente (`Propagation.MANDATORY`). Os locks são liberados pelo PostgreSQL ao terminar a transação, sem uma operação explícita de desbloqueio pela aplicação.
+
+Os serviços `CatalogService.setCover()` e `PublicationService.createPage()` adquirem o lock compartilhado antes de `BinaryStorage.store()`, após as validações aplicáveis. Os bloqueios pessimistas das entidades continuam sendo utilizados.
+
+| Locks de transações distintas | Compatibilidade |
+|-------------------------------|-----------------|
+| Compartilhado × compartilhado | Compatíveis |
+| Compartilhado × exclusivo | Incompatíveis |
+| Exclusivo × exclusivo | Incompatíveis |
+
+Quando um upload já possui o lock compartilhado, a reconciliação destrutiva aguarda o término da transação. Quando a reconciliação possui o lock exclusivo, novos uploads que utilizam o guard aguardam antes da gravação física.
+
+A reconciliação destrutiva rejeita a execução dentro de uma transação já ativa e utiliza `TransactionTemplate` com isolamento `READ_COMMITTED`. O lock exclusivo é adquirido antes de enumerar os arquivos e consultar as referências. Assim, as consultas posteriores podem observar referências de uploads confirmados enquanto a reconciliação aguardava o lock.
+
+O `dry-run` não adquire o lock exclusivo e pode observar um arquivo cuja referência ainda não foi confirmada. Seus resultados são informativos e nunca são reutilizados como lista definitiva de exclusão.
+
+#### Limites do protocolo
+
+O advisory lock é cooperativo: coordena operações no mesmo banco que utilizam a mesma chave e respeitam o protocolo. Não substitui os locks de entidades nem protege contra processos externos que alterem o filesystem ou criem referências ignorando o guard.
+
+Os callbacks de limpeza após commit ou rollback podem ocorrer próximos da reconciliação. A exclusão idempotente de arquivos ausentes permite lidar com a limpeza concorrente da mesma chave; chaves de arquivos novos não devem ser reutilizadas.
+
+A coordenação pressupõe uma conexão e uma transação válidas durante a operação. Falhas de infraestrutura, perda da sessão PostgreSQL ou alterações externas ao protocolo não possuem garantia equivalente.
+
+O lock exclusivo tem escopo global para o storage associado ao banco. Inventários grandes ou exclusões demoradas podem aumentar o tempo de espera de uploads. Essa escolha privilegia a simplicidade e a segurança dos fluxos cooperativos no MVP.
+
 ## 9. Armazenamento binário
 
 O Metopa mantém os arquivos binários fora do PostgreSQL.
@@ -1590,9 +1683,29 @@ Ela não é fornecida diretamente pelo cliente nem exposta nos contratos públic
 
 Os endpoints disponibilizam conteúdo através de identificadores de domínio, como `pageId` e `workId`.
 
+A implementação local utiliza somente os formatos gerenciados:
+
+```text
+covers/<workId UUID>/<file UUID>
+installments/<installmentId UUID>/<file UUID>
+```
+
+Os UUIDs são representados em formato canônico, com caracteres hexadecimais minúsculos. O identificador final é gerado para cada novo arquivo. A chave não inclui extensão, nome original do upload ou caminho absoluto.
+
 ### 9.2. Filesystem local
 
-No MVP, os arquivos são armazenados em um diretório local configurado.
+No MVP, os arquivos são armazenados em um diretório local configurado por `metopa.storage.root`, cujo padrão é `storage`, relativo ao diretório de execução.
+
+`LocalBinaryStorage` normaliza a raiz para um caminho absoluto e implementa o contrato `BinaryStorage`:
+
+```java
+String store(String namespace, UUID ownerId, byte[] content);
+byte[] read(String storageKey);
+void delete(String storageKey);
+List<String> listKeys();
+```
+
+O armazenamento cria arquivos com `CREATE_NEW`, evitando sobrescrever um arquivo já existente na mesma chave.
 
 Isso permite executar o projeto sem contratar object storage externo.
 
@@ -1600,9 +1713,15 @@ A abstração `BinaryStorage` reduz o acoplamento entre regras de domínio e arm
 
 ### 9.3. Proteção de caminhos
 
-As operações de leitura e exclusão validam os caminhos para impedir acesso fora da raiz configurada.
+As operações de armazenamento, leitura e exclusão validam o formato da chave e verificam se o caminho normalizado permanece dentro da raiz configurada.
 
-A exclusão de arquivos inexistentes é idempotente.
+A validação exige os namespaces `covers` ou `installments`, exatamente três componentes de caminho e UUIDs canônicos. Chaves absolutas, travessias de diretórios, formatos não gerenciados e componentes adicionais são rejeitados.
+
+A raiz e os componentes existentes abaixo dela são verificados com `NOFOLLOW_LINKS`. Links simbólicos são rejeitados; componentes intermediários devem ser diretórios e o destino existente deve ser um arquivo regular. Caminhos ausentes são permitidos quando necessários à criação de arquivos ou à exclusão idempotente.
+
+A exclusão de arquivos inexistentes é idempotente. Erros de I/O não são tratados como ausência de arquivos: são propagados como `BinaryStorageException`.
+
+As verificações não constituem proteção atômica contra substituição concorrente de caminhos entre a validação e o acesso (TOCTOU). A raiz, seus ancestrais e o conteúdo do storage devem permanecer sob controle de processos confiáveis. A implementação não pretende ser uma sandbox para um filesystem controlado por terceiros.
 
 ### 9.4. Limite transacional
 
@@ -1627,6 +1746,14 @@ Essa separação permite restaurar uma obra sem precisar reconstruir seu conteú
 Também significa que arquivos pertencentes a obras restritas continuam possuindo referências válidas no banco.
 
 Eles não devem ser considerados órfãos apenas porque não estão publicamente acessíveis.
+
+### 9.6. Inventário de arquivos gerenciados
+
+`BinaryStorage.listKeys()` fornece uma lista ordenada de chaves relativas à raiz. `LocalBinaryStorage` utiliza `Files.find()` com profundidade máxima de três componentes, sem seguir links simbólicos.
+
+A seleção considera apenas arquivos regulares com chaves no formato gerenciado. Diretórios, links simbólicos, arquivos de outros namespaces e caminhos fora do padrão não são candidatos. Uma raiz inexistente produz inventário vazio; uma raiz inválida ou erros de I/O não são silenciosamente convertidos em inventário vazio.
+
+O inventário não é uma cópia consistente do filesystem por si só. A reconciliação em modo `delete` utiliza o guard transacional para coordená-lo com uploads. O `dry-run` pode observar alterações simultâneas.
 
 ## 10. Consistência transacional entre PostgreSQL e filesystem
 
@@ -1701,7 +1828,7 @@ Installments `PUBLISHED` não podem ser excluídos.
 
 ### 10.3. Compensação de uploads após rollback
 
-Na criação de páginas, o arquivo é armazenado antes de persistir sua referência.
+Na criação de páginas, o serviço adquire o lock compartilhado de armazenamento após as validações e antes de armazenar o arquivo. A referência é persistida posteriormente na mesma transação.
 
 Se a transação falhar, o banco pode reverter o registro enquanto o arquivo permanece fisicamente armazenado.
 
@@ -1718,6 +1845,9 @@ Upload de página
     |
     v
 Validar installment e propriedade
+    |
+    v
+Adquirir lock compartilhado
     |
     v
 Armazenar arquivo em BinaryStorage
@@ -1744,10 +1874,11 @@ O módulo `catalog` aplica compensações na criação e substituição de capas
 Depois de bloquear a obra e validar o proprietário, o método:
 
 1. captura a referência da capa anterior;
-2. armazena o novo arquivo;
-3. registra callbacks transacionais;
-4. atualiza a referência e o `Content-Type`;
-5. deixa commit ou rollback sob responsabilidade da transação.
+2. adquire o lock compartilhado antes da gravação;
+3. armazena o novo arquivo;
+4. registra callbacks transacionais;
+5. atualiza a referência e o `Content-Type`;
+6. deixa commit ou rollback sob responsabilidade da transação.
 
 **Commit:**
 
@@ -1769,6 +1900,9 @@ Bloquear Work
     |
     v
 Validar proprietário
+    |
+    v
+Adquirir lock compartilhado
     |
     v
 Armazenar nova capa
@@ -1845,7 +1979,7 @@ Se a exclusão física falhar, a referência já poderá ter sido removida do Po
 
 O arquivo anterior poderá permanecer armazenado sem referência.
 
-Esse cenário exige um mecanismo posterior de reconciliação.
+Esse cenário pode ser tratado posteriormente pela reconciliação manual descrita na seção 10.9.
 
 ### 10.6. Exclusão transacional de obras
 
@@ -1954,7 +2088,7 @@ Se `BinaryStorage.delete()` falhar, o registro poderá já estar excluído.
 
 A exceção também poderá ser propagada ao fluxo da requisição sem desfazer o commit relacional.
 
-O MVP ainda não possui uma fila persistente de limpeza ou mecanismo automático de reconciliação.
+O MVP não possui fila persistente de limpeza nem reconciliação agendada. A reconciliação manual permite identificar e limpar resíduos em uma execução posterior.
 
 ### 10.7. Comparação das estratégias
 
@@ -1973,6 +2107,7 @@ O MVP ainda não possui uma fila persistente de limpeza ou mecanismo automático
 | Exclusão de obra com capa — rollback | Nenhuma | Preservar obra e capa |
 | Restrição administrativa | Nenhuma | Bloquear acesso sem excluir conteúdo |
 | Restauração administrativa | Nenhuma | Restaurar visibilidade sem reconstruir arquivos |
+| Reconciliação manual (`delete`) | Durante operação sob lock exclusivo | Remover arquivos gerenciados sem referência persistida |
 
 As estratégias são complementares.
 
@@ -2002,29 +2137,108 @@ A limpeza poderá ficar pendente.
 
 Os callbacks atuais não persistem tarefas de limpeza para repetição posterior.
 
-### 10.9. Próxima evolução: reconciliação de arquivos órfãos
+### 10.9. Reconciliação de arquivos órfãos
 
-A próxima etapa planejada do backend MVP é a reconciliação de arquivos órfãos.
+A reconciliação complementa os callbacks de compensação. Seu objetivo é identificar arquivos físicos gerenciados que não possuem referência persistida e permitir sua remoção segura dentro das condições operacionais do MVP.
 
-O objetivo é identificar arquivos presentes no armazenamento que não possuem referências válidas no PostgreSQL.
+#### Identificação de candidatos
 
-Uma solução deverá considerar:
+`OrphanFileReconciliationService.findCandidateKeys()` combina três fontes:
 
-- identificação segura de arquivos sem referência;
-- preservação de arquivos ainda utilizados;
-- distinção entre arquivos órfãos e arquivos apenas indisponíveis publicamente;
-- prevenção de exclusões durante uploads ou transações em andamento;
-- tratamento de falhas de limpeza;
-- repetição segura das operações;
-- testes com PostgreSQL e filesystem.
+1. inventário de chaves gerenciadas obtido por `BinaryStorage.listKeys()`;
+2. referências de capas obtidas por `CatalogService.findReferencedCoverStorageKeys()`;
+3. referências de páginas obtidas por `PublicationService.findReferencedPageStorageKeys()`.
 
-Arquivos pertencentes a obras `RESTRICTED` continuam sendo arquivos referenciados.
+As referências são reunidas em um `HashSet`. Cada chave do inventário é considerada candidata quando não existe no conjunto de referências.
 
-Eles não devem ser removidos pela reconciliação apenas em razão da visibilidade administrativa.
+```text
+Candidatos = chaves gerenciadas presentes no storage
+             − referências de capas e páginas no PostgreSQL
+```
 
-A implementação ainda precisa ser definida.
+Uma obra `RESTRICTED`, um installment `DRAFT` ou uma obra sem conteúdo publicado não tornam seus arquivos órfãos. Qualquer referência persistida de capa ou página protege a chave correspondente.
 
-Não existe, neste estágio, um mecanismo automático de reconciliação em produção.
+A operação não busca registros que apontam para arquivos ausentes, não restaura conteúdo e não modifica as entidades ou suas referências no banco.
+
+#### Modos de execução
+
+| Modo | Comportamento |
+|------|---------------|
+| `dry-run` | Lista candidatos sem excluir arquivos; não adquire o lock exclusivo |
+| `delete` | Recalcula candidatos sob lock exclusivo e processa a exclusão física |
+
+O modo padrão é `dry-run`. O modo destrutivo exige `delete` explícito. Valores inválidos são rejeitados; não são convertidos automaticamente em exclusão.
+
+O `dry-run` é uma observação, não uma autorização permanente de exclusão. Pode apresentar falsos positivos temporários por causa de uploads ainda não confirmados.
+
+#### Reconciliação destrutiva
+
+`OrphanFileReconciliationService.reconcileOrphanFiles()` rejeita transações previamente ativas e executa o processamento em uma transação própria com isolamento `READ_COMMITTED`.
+
+```text
+Iniciar transação READ_COMMITTED
+    |
+    v
+Adquirir advisory lock exclusivo
+    |
+    v
+Listar arquivos gerenciados
+    |
+    v
+Consultar todas as referências de capas e páginas
+    |
+    v
+Calcular candidatos sem referência
+    |
+    v
+Excluir cada candidato por BinaryStorage.delete()
+    |
+    v
+Encerrar transação e liberar lock
+```
+
+A lista é recalculada dentro do lock, mesmo quando um `dry-run` foi executado anteriormente. O processamento não utiliza caminhos fornecidos pelo operador como lista de exclusão.
+
+O retorno e os logs de `delete` representam chaves processadas com sucesso, não necessariamente arquivos efetivamente removidos: um arquivo já ausente é tratado de forma idempotente.
+
+#### Falhas e repetição
+
+A implementação interrompe o processamento se uma operação de inventário, consulta ou exclusão falhar. Uma nova execução recalcula os candidatos a partir do estado atual. Não existe fila persistente, retentativa automática ou registro durável por arquivo processado.
+
+A transação do modo `delete` mantém o lock, mas não torna a exclusão física reversível. Se a execução falhar após remover alguns arquivos, o rollback do PostgreSQL não os restaura.
+
+A repetição é segura dentro das condições do protocolo: o inventário é atualizado, as referências são consultadas novamente e a exclusão de arquivos inexistentes não representa erro.
+
+#### Execução operacional
+
+`OrphanFileReconciliationRunner` é um componente ativado pelo profile `reconciliation`. O arquivo `application-reconciliation.properties` define:
+
+```properties
+spring.main.web-application-type=none
+spring.docker.compose.lifecycle-management=none
+metopa.reconciliation.mode=dry-run
+```
+
+O CLI utiliza a aplicação e o datasource existentes, sem iniciar o servidor HTTP. `WebSecurityConfiguration` é condicionada à execução web servlet, evitando carregar a configuração HTTP nesse modo. Os componentes de segurança não web permanecem disponíveis quando necessários.
+
+Após a execução bem-sucedida do runner, `MetopaApplication.main()` encerra o contexto pelo `SpringApplication.exit()` e retorna o código de saída ao sistema operacional através de `System.exit()`. Falhas de inicialização ou processamento não são tratadas como sucesso. O lifecycle do PostgreSQL não é encerrado pelo CLI.
+
+A inicialização utiliza Flyway e pode aplicar migrations pendentes, inclusive no `dry-run`. Portanto, o modo de simulação garante ausência de exclusão de arquivos pela reconciliação, não uma inicialização globalmente somente leitura.
+
+A execução é manual, via Maven ou JAR, conforme instruções do [README](../README.md). Não existe endpoint de reconciliação nem autorização HTTP associada a essa operação.
+
+#### Condições de segurança e limitações
+
+- O banco e a raiz do storage devem corresponder ao mesmo ambiente. Um banco incorreto pode classificar arquivos válidos como órfãos.
+- Antes de utilizar `delete`, verificar a configuração, realizar `dry-run`, revisar os candidatos e manter backup apropriado do banco e dos arquivos.
+- Todos os produtores de novas referências e arquivos devem respeitar o protocolo de locking e não reutilizar chaves.
+- O storage e seus ancestrais devem permanecer sob controle confiável; a validação de caminhos não elimina TOCTOU nem protege contra mutações externas.
+- O inventário e o conjunto de referências são mantidos em memória. O custo cresce com o volume de arquivos e referências.
+- O lock exclusivo pode atrasar uploads enquanto a reconciliação está em execução.
+- Não existe período mínimo de idade para arquivos candidatos, agendamento, quarentena ou restauração automática de arquivos excluídos.
+- A comparação utiliza chaves canônicas. Dados legados incompatíveis com o formato devem ser investigados antes de operar sobre o storage real.
+
+A solução prioriza a consistência dos fluxos cooperativos e a simplicidade operacional do MVP, sem oferecer atomicidade distribuída ou garantia absoluta contra toda falha de infraestrutura.
 
 ## 11. Segurança
 
@@ -2193,20 +2407,30 @@ Invalid moderation transition
 
 Os contratos detalhados estão em [API.md](API.md).
 
+### 11.8. Segurança da operação de manutenção
+
+O profile `reconciliation` é uma alternativa de execução do backend, sem servidor HTTP. O acesso à operação depende das permissões do operador sobre o ambiente, as credenciais PostgreSQL e o filesystem, não do papel `ADMIN` da API.
+
+A separação de arquivos gerenciados, o `dry-run` padrão e a exigência de modo `delete` explícito reduzem riscos operacionais, mas não substituem a conferência do ambiente nem backups. Não se deve utilizar `metopa_test` ou `metopa_ci` para reconciliar o storage de desenvolvimento ou produção.
+
 ## 12. Testes de arquitetura e integração
 
-A validação completa de **21/11/2026** executou **441 testes com sucesso**.
+A validação completa local de **28/11/2026** executou **495 testes com sucesso**, sem falhas, erros ou testes ignorados.
+
+A validação anterior de 21/11/2026, após a moderação, registrou 441 testes aprovados.
 
 Comando:
 
 ```bash
-./mvnw clean verify
+./scripts/test-backend.sh
 ```
+
+O script recria o banco dedicado de testes e executa `./mvnw clean verify`.
 
 Resultado:
 
 ```text
-Tests run: 441
+Tests run: 495
 Failures: 0
 Errors: 0
 Skipped: 0
@@ -2217,6 +2441,8 @@ BUILD SUCCESS
 A execução também concluiu o empacotamento do backend como JAR executável do Spring Boot.
 
 O GitHub Actions confirmou a aprovação dos checks do Pull Request de moderação e da execução posterior ao merge na `main`.
+
+A validação local da reconciliação está concluída. A aprovação do CI para essa branch ainda depende da abertura e validação do Pull Request.
 
 ### Cobertura arquitetural
 
@@ -2244,7 +2470,11 @@ A suíte valida:
 - restrição e restauração de obras;
 - auditoria;
 - rollback das transições administrativas;
-- proteção do conteúdo de obras restritas.
+- proteção do conteúdo de obras restritas;
+- inventário e validação de chaves e caminhos de storage;
+- coordenação entre uploads e reconciliação por advisory locks;
+- identificação, preservação e limpeza de arquivos gerenciados sem referência;
+- execução e configuração do runner de reconciliação.
 
 ### Testes de capas
 
@@ -2405,6 +2635,33 @@ Valida transições concorrentes de análise.
 
 Valida o comportamento transacional do início de análise.
 
+### Testes da reconciliação
+
+| Classe | Cenários principais |
+|--------|---------------------|
+| `LocalBinaryStorageTests` | Inventário, operações de arquivo, formato de chaves, contenção de caminhos e links simbólicos |
+| `StorageOperationGuardIntegrationTests` | Compatibilidade entre locks compartilhados e espera entre locks compartilhados e exclusivos |
+| `OrphanFileReconciliationServiceTests` | Identificação de candidatos, exclusão, falhas e coordenação transacional |
+| `OrphanFileReconciliationIntegrationTests` | Preservação de referências, simulação, exclusão idempotente, concorrência e obras restritas |
+| `OrphanFileReconciliationRunnerTests` | Modos de execução e propagação de falhas |
+| `OrphanFileReconciliationRunnerConfigurationTests` | Ativação por profile e seleção do modo |
+
+Os testes de repository verificam a recuperação das referências de capas e páginas. Os testes de serviço verificam a aquisição do lock antes da gravação física e sua ausência nos uploads rejeitados.
+
+Os cenários de integração utilizam PostgreSQL e filesystem local. Incluem a possibilidade de um `dry-run` observar temporariamente um arquivo de upload não confirmado, a espera de uploads durante o lock exclusivo e a preservação de referências após a confirmação de um upload concorrente.
+
+Foram realizadas seis validações operacionais via Maven: inventário vazio em `dry-run`, inventário com candidatos, exclusão, repetição da exclusão, modo inválido e modo padrão. O JAR executável também foi validado em `dry-run`, com um candidato sintético, preservação dos dois arquivos do diretório temporário, encerramento do contexto e código de saída `0`. O modo `delete` foi validado via Maven e por testes automatizados, não diretamente pelo JAR.
+
+### Isolamento do ambiente de testes
+
+O ambiente local separa o banco de desenvolvimento `metopa` do banco de testes `metopa_test`, utilizando o mesmo serviço PostgreSQL. O arquivo `src/test/resources/application.properties` desabilita a integração automática do Docker Compose, configura a URL de `metopa_test`, limita o pool Hikari e define `target/test-storage` como raiz padrão de testes. Cenários específicos podem sobrescrever essa raiz.
+
+O script `scripts/test-backend.sh` verifica a disponibilidade do PostgreSQL e a configuração do banco de desenvolvimento, recria somente `metopa_test` e configura o datasource por variáveis de ambiente. Sem argumentos, executa `clean verify`; com uma classe, executa `clean test` para essa classe. O Flyway recria o schema a partir das migrations versionadas.
+
+O script isola execuções consecutivas, não cada teste individual. Não deve ser executado simultaneamente em mais de um processo que utilize o mesmo banco. Os testes de integração podem confirmar transações, de modo que o isolamento não depende exclusivamente de rollback automático.
+
+O acesso por Maven ou IDE fora do script exige configuração correta de credenciais e datasource e pode acumular registros entre execuções. Os bancos utilizam o mesmo servidor e usuário local, portanto a separação não constitui isolamento de privilégios.
+
 ### Integração contínua do backend
 
 O projeto possui um workflow GitHub Actions.
@@ -2423,7 +2680,7 @@ Comando:
 ./mvnw -B -ntp clean verify
 ```
 
-O CI utiliza um serviço PostgreSQL próprio, sem depender do Docker Compose local.
+O CI utiliza um serviço PostgreSQL próprio com banco `metopa_ci`, sem depender do Docker Compose local ou do script de recriação. As variáveis de ambiente do workflow substituem a URL local de testes e fornecem as credenciais do serviço.
 
 O workflow valida Pull Requests direcionados à `main` e alterações integradas à branch principal.
 
@@ -2436,7 +2693,9 @@ Os testes aumentam a confiança na implementação, mas não garantem ausência 
 Em especial:
 
 - testes de concorrência exercitam cenários definidos;
-- callbacks transacionais não eliminam todas as falhas de filesystem;
+- callbacks transacionais e reconciliação manual não eliminam todas as falhas de filesystem;
+- advisory locks protegem apenas os fluxos cooperativos no mesmo banco;
+- a quantidade de testes não equivale a uma medição de cobertura de código;
 - a cobertura de moderação não substitui políticas futuras de operação;
 - o sucesso do CI não significa que mecanismos ainda planejados estejam implementados.
 
@@ -2477,16 +2736,16 @@ As seguintes etapas do roadmap foram concluídas:
 - [x] Restrição e restauração de obras.
 - [x] Auditoria administrativa.
 
-A próxima etapa planejada é:
+- [x] Reconciliação de arquivos órfãos.
 
-- [ ] Reconciliação de arquivos órfãos.
+O escopo funcional planejado para o backend MVP está implementado e validado localmente. A revisão documental, o Pull Request, o CI e a integração à `main` ainda fazem parte do fechamento da branch de reconciliação. A próxima fase funcional é o planejamento e implementação da interface do MVP.
 
 ### Evoluções futuras possíveis
 
 Outras necessidades poderão ser avaliadas posteriormente:
 
 - armazenamento binário fora do filesystem local;
-- mecanismos duráveis de limpeza;
+- mecanismos duráveis de limpeza e agendamento de reconciliação, quando necessários;
 - observabilidade adicional;
 - revisão das estratégias de consistência;
 - otimização da busca por título com `pg_trgm`;

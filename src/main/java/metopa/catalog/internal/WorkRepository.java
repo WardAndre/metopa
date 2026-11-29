@@ -22,4 +22,11 @@ public interface WorkRepository
     Optional<Work> findByIdForUpdate(
             @Param("workId") UUID workId
     );
+
+    @Query("""
+        SELECT w.coverStorageKey
+        FROM Work w
+        WHERE w.coverStorageKey IS NOT NULL
+        """)
+    List<String> findReferencedCoverStorageKeys();
 }

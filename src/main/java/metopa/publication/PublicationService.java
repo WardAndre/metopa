@@ -8,6 +8,7 @@ import metopa.catalog.WorkCoverNotFoundException;
 import metopa.catalog.WorkDetails;
 import metopa.catalog.WorkReference;
 import metopa.media.BinaryStorage;
+import metopa.media.StorageOperationGuard;
 import metopa.publication.internal.Installment;
 import metopa.publication.internal.InstallmentRepository;
 import metopa.publication.internal.Page;
@@ -33,17 +34,20 @@ public class PublicationService {
     private final PageRepository pageRepository;
     private final CatalogService catalogService;
     private final BinaryStorage binaryStorage;
+    private final StorageOperationGuard storageOperationGuard;
 
     public PublicationService(
             InstallmentRepository installmentRepository,
             PageRepository pageRepository,
             CatalogService catalogService,
-            BinaryStorage binaryStorage
+            BinaryStorage binaryStorage,
+            StorageOperationGuard storageOperationGuard
     ) {
         this.installmentRepository = installmentRepository;
         this.pageRepository = pageRepository;
         this.catalogService = catalogService;
         this.binaryStorage = binaryStorage;
+        this.storageOperationGuard = storageOperationGuard;
     }
 
     @Transactional
@@ -115,6 +119,10 @@ public class PublicationService {
         )) {
             throw new PageAlreadyExistsException();
         }
+
+        // Prevent reconciliation from running while
+        // the new page is being stored and committed.
+        storageOperationGuard.lockForUpload();
 
         String storageKey =
                 binaryStorage.store(
@@ -836,6 +844,11 @@ public class PublicationService {
         installmentRepository.flush();
 
         deleteFilesAfterCommit(storageKeys);
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> findReferencedPageStorageKeys() {
+        return pageRepository.findReferencedPageStorageKeys();
     }
 
     private void deleteFilesAfterCommit(List<String> storageKeys) {

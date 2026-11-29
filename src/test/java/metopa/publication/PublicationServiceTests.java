@@ -10,6 +10,7 @@ import metopa.catalog.WorkReference;
 import metopa.catalog.WorkSummary;
 import metopa.catalog.WorkType;
 import metopa.media.BinaryStorage;
+import metopa.media.StorageOperationGuard;
 import metopa.publication.internal.Installment;
 import metopa.publication.internal.InstallmentRepository;
 import metopa.publication.internal.Page;
@@ -20,10 +21,10 @@ import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.List;
 import java.util.Optional;
@@ -55,6 +56,9 @@ class PublicationServiceTests {
     @Mock
     private BinaryStorage binaryStorage;
 
+    @Mock
+    private StorageOperationGuard storageOperationGuard;
+
     @InjectMocks
     private PublicationService publicationService;
 
@@ -74,13 +78,11 @@ class PublicationServiceTests {
         when(catalogService.findWorkForInstallmentCreation(workId))
                 .thenReturn(new WorkReference(workId, userId));
 
-        when(
-                installmentRepository.existsByWorkIdAndTypeAndNumber(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1
-                )
-        ).thenReturn(false);
+        when(installmentRepository.existsByWorkIdAndTypeAndNumber(
+                workId,
+                InstallmentType.CHAPTER,
+                1
+        )).thenReturn(false);
 
         when(installmentRepository.save(any(Installment.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
@@ -131,8 +133,7 @@ class PublicationServiceTests {
                         anyInt()
                 );
 
-        verify(installmentRepository, never())
-                .save(any());
+        verify(installmentRepository, never()).save(any());
     }
 
     @Test
@@ -151,13 +152,11 @@ class PublicationServiceTests {
         when(catalogService.findWorkForInstallmentCreation(workId))
                 .thenReturn(new WorkReference(workId, userId));
 
-        when(
-                installmentRepository.existsByWorkIdAndTypeAndNumber(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1
-                )
-        ).thenReturn(true);
+        when(installmentRepository.existsByWorkIdAndTypeAndNumber(
+                workId,
+                InstallmentType.CHAPTER,
+                1
+        )).thenReturn(true);
 
         assertThatThrownBy(() ->
                 publicationService.createInstallment(userId, command)
@@ -173,8 +172,7 @@ class PublicationServiceTests {
                         1
                 );
 
-        verify(installmentRepository, never())
-                .save(any());
+        verify(installmentRepository, never()).save(any());
     }
 
     @Test
@@ -182,13 +180,12 @@ class PublicationServiceTests {
         UUID userId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
         byte[] content = "page-content".getBytes();
 
@@ -200,29 +197,23 @@ class PublicationServiceTests {
                         content
                 );
 
-        when(
-                installmentRepository.findByIdForUpdate(
-                        installment.getId()
-                )
-        ).thenReturn(Optional.of(installment));
+        when(installmentRepository.findByIdForUpdate(
+                installment.getId()
+        )).thenReturn(Optional.of(installment));
 
         when(catalogService.findWork(workId))
                 .thenReturn(new WorkReference(workId, userId));
 
-        when(
-                pageRepository.existsByInstallmentIdAndNumber(
-                        installment.getId(),
-                        1
-                )
-        ).thenReturn(false);
+        when(pageRepository.existsByInstallmentIdAndNumber(
+                installment.getId(),
+                1
+        )).thenReturn(false);
 
-        when(
-                binaryStorage.store(
-                        "installments",
-                        installment.getId(),
-                        content
-                )
-        ).thenReturn(
+        when(binaryStorage.store(
+                "installments",
+                installment.getId(),
+                content
+        )).thenReturn(
                 "installments/" + installment.getId() + "/page-file"
         );
 
@@ -271,13 +262,25 @@ class PublicationServiceTests {
         verify(installmentRepository, never())
                 .findById(installment.getId());
 
-        verify(binaryStorage).store(
-                "installments",
-                installment.getId(),
-                content
-        );
+        InOrder uploadOrder =
+                inOrder(
+                        storageOperationGuard,
+                        binaryStorage,
+                        pageRepository
+                );
 
-        verify(pageRepository).save(any(Page.class));
+        uploadOrder.verify(storageOperationGuard)
+                .lockForUpload();
+
+        uploadOrder.verify(binaryStorage)
+                .store(
+                        "installments",
+                        installment.getId(),
+                        content
+                );
+
+        uploadOrder.verify(pageRepository)
+                .save(any(Page.class));
     }
 
     @Test
@@ -302,6 +305,9 @@ class PublicationServiceTests {
                 publicationService.createPage(userId, command)
         ).isInstanceOf(InstallmentNotFoundException.class);
 
+        verify(storageOperationGuard, never())
+                .lockForUpload();
+
         verify(binaryStorage, never()).store(
                 any(String.class),
                 any(UUID.class),
@@ -317,13 +323,12 @@ class PublicationServiceTests {
         UUID anotherUserId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
         byte[] content = "page-content".getBytes();
 
@@ -335,11 +340,9 @@ class PublicationServiceTests {
                         content
                 );
 
-        when(
-                installmentRepository.findByIdForUpdate(
-                        installment.getId()
-                )
-        ).thenReturn(Optional.of(installment));
+        when(installmentRepository.findByIdForUpdate(
+                installment.getId()
+        )).thenReturn(Optional.of(installment));
 
         when(catalogService.findWork(workId))
                 .thenReturn(new WorkReference(workId, ownerId));
@@ -350,6 +353,9 @@ class PublicationServiceTests {
                         command
                 )
         ).isInstanceOf(WorkAccessDeniedException.class);
+
+        verify(storageOperationGuard, never())
+                .lockForUpload();
 
         verify(binaryStorage, never()).store(
                 any(String.class),
@@ -365,13 +371,12 @@ class PublicationServiceTests {
         UUID userId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
         byte[] content = "page-content".getBytes();
 
@@ -383,25 +388,24 @@ class PublicationServiceTests {
                         content
                 );
 
-        when(
-                installmentRepository.findByIdForUpdate(
-                        installment.getId()
-                )
-        ).thenReturn(Optional.of(installment));
+        when(installmentRepository.findByIdForUpdate(
+                installment.getId()
+        )).thenReturn(Optional.of(installment));
 
         when(catalogService.findWork(workId))
                 .thenReturn(new WorkReference(workId, userId));
 
-        when(
-                pageRepository.existsByInstallmentIdAndNumber(
-                        installment.getId(),
-                        1
-                )
-        ).thenReturn(true);
+        when(pageRepository.existsByInstallmentIdAndNumber(
+                installment.getId(),
+                1
+        )).thenReturn(true);
 
         assertThatThrownBy(() ->
                 publicationService.createPage(userId, command)
         ).isInstanceOf(PageAlreadyExistsException.class);
+
+        verify(storageOperationGuard, never())
+                .lockForUpload();
 
         verify(binaryStorage, never()).store(
                 any(String.class),
@@ -417,13 +421,12 @@ class PublicationServiceTests {
         UUID userId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
         when(installmentRepository.findByIdForUpdate(installment.getId()))
                 .thenReturn(Optional.of(installment));
@@ -454,13 +457,12 @@ class PublicationServiceTests {
         UUID userId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
         when(installmentRepository.findByIdForUpdate(installment.getId()))
                 .thenReturn(Optional.of(installment));
@@ -487,13 +489,12 @@ class PublicationServiceTests {
         UUID userId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
         installment.publish();
 
@@ -505,17 +506,18 @@ class PublicationServiceTests {
                         "page-content".getBytes()
                 );
 
-        when(
-                installmentRepository.findByIdForUpdate(
-                        installment.getId()
-                )
-        ).thenReturn(Optional.of(installment));
+        when(installmentRepository.findByIdForUpdate(
+                installment.getId()
+        )).thenReturn(Optional.of(installment));
 
         assertThatThrownBy(() ->
                 publicationService.createPage(userId, command)
         ).isInstanceOf(
                 PublishedInstallmentModificationException.class
         );
+
+        verify(storageOperationGuard, never())
+                .lockForUpload();
 
         verify(binaryStorage, never()).store(
                 any(String.class),
@@ -530,31 +532,28 @@ class PublicationServiceTests {
     void shouldFindPublishedInstallmentWithOrderedPages() {
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        "The Beginning"
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                "The Beginning"
+        );
 
         installment.publish();
 
-        Page firstPage =
-                new Page(
-                        installment.getId(),
-                        1,
-                        "installments/example/page-1",
-                        "image/jpeg"
-                );
+        Page firstPage = new Page(
+                installment.getId(),
+                1,
+                "installments/example/page-1",
+                "image/jpeg"
+        );
 
-        Page secondPage =
-                new Page(
-                        installment.getId(),
-                        2,
-                        "installments/example/page-2",
-                        "image/webp"
-                );
+        Page secondPage = new Page(
+                installment.getId(),
+                2,
+                "installments/example/page-2",
+                "image/webp"
+        );
 
         when(installmentRepository.findById(installment.getId()))
                 .thenReturn(Optional.of(installment));
@@ -562,11 +561,9 @@ class PublicationServiceTests {
         when(catalogService.hasPublicVisibility(workId))
                 .thenReturn(true);
 
-        when(
-                pageRepository.findByInstallmentIdOrderByNumberAsc(
-                        installment.getId()
-                )
-        ).thenReturn(List.of(firstPage, secondPage));
+        when(pageRepository.findByInstallmentIdOrderByNumberAsc(
+                installment.getId()
+        )).thenReturn(List.of(firstPage, secondPage));
 
         PublishedInstallmentView result =
                 publicationService.findPublishedInstallment(
@@ -596,13 +593,12 @@ class PublicationServiceTests {
     void shouldHideRestrictedPublishedInstallment() {
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        "Restricted Chapter"
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                "Restricted Chapter"
+        );
 
         installment.publish();
 
@@ -624,22 +620,19 @@ class PublicationServiceTests {
                 .hasPublicVisibility(workId);
 
         verify(pageRepository, never())
-                .findByInstallmentIdOrderByNumberAsc(
-                        any(UUID.class)
-                );
+                .findByInstallmentIdOrderByNumberAsc(any(UUID.class));
     }
 
     @Test
     void shouldHideDraftInstallmentFromPublicReading() {
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
         when(installmentRepository.findById(installment.getId()))
                 .thenReturn(Optional.of(installment));
@@ -675,23 +668,21 @@ class PublicationServiceTests {
     void shouldReadPageContentFromPublishedInstallment() {
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
         installment.publish();
 
-        Page page =
-                new Page(
-                        installment.getId(),
-                        1,
-                        "installments/example/page-file",
-                        "image/jpeg"
-                );
+        Page page = new Page(
+                installment.getId(),
+                1,
+                "installments/example/page-file",
+                "image/jpeg"
+        );
 
         byte[] content = "page-content".getBytes();
 
@@ -712,40 +703,32 @@ class PublicationServiceTests {
                         page.getId()
                 );
 
-        assertThat(result.contentType())
-                .isEqualTo("image/jpeg");
+        assertThat(result.contentType()).isEqualTo("image/jpeg");
+        assertThat(result.content()).isEqualTo(content);
 
-        assertThat(result.content())
-                .isEqualTo(content);
-
-        verify(catalogService)
-                .hasPublicVisibility(workId);
-
-        verify(binaryStorage)
-                .read(page.getStorageKey());
+        verify(catalogService).hasPublicVisibility(workId);
+        verify(binaryStorage).read(page.getStorageKey());
     }
 
     @Test
     void shouldHidePageContentForRestrictedPublishedWork() {
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        "Restricted Chapter"
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                "Restricted Chapter"
+        );
 
         installment.publish();
 
-        Page page =
-                new Page(
-                        installment.getId(),
-                        1,
-                        "installments/example/restricted-page",
-                        "image/jpeg"
-                );
+        Page page = new Page(
+                installment.getId(),
+                1,
+                "installments/example/restricted-page",
+                "image/jpeg"
+        );
 
         when(pageRepository.findById(page.getId()))
                 .thenReturn(Optional.of(page));
@@ -760,12 +743,9 @@ class PublicationServiceTests {
                 publicationService.findPublishedPageContent(
                         page.getId()
                 )
-        ).isInstanceOf(
-                PublishedPageNotFoundException.class
-        );
+        ).isInstanceOf(PublishedPageNotFoundException.class);
 
-        verify(catalogService)
-                .hasPublicVisibility(workId);
+        verify(catalogService).hasPublicVisibility(workId);
 
         verify(binaryStorage, never())
                 .read(any(String.class));
@@ -775,21 +755,19 @@ class PublicationServiceTests {
     void shouldHidePageFromDraftInstallment() {
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
-        Page page =
-                new Page(
-                        installment.getId(),
-                        1,
-                        "installments/example/page-file",
-                        "image/jpeg"
-                );
+        Page page = new Page(
+                installment.getId(),
+                1,
+                "installments/example/page-file",
+                "image/jpeg"
+        );
 
         when(pageRepository.findById(page.getId()))
                 .thenReturn(Optional.of(page));
@@ -835,12 +813,10 @@ class PublicationServiceTests {
     void shouldReportPublishedContentForWork() {
         UUID workId = UUID.randomUUID();
 
-        when(
-                installmentRepository.existsByWorkIdAndStatus(
-                        workId,
-                        PublicationStatus.PUBLISHED
-                )
-        ).thenReturn(true);
+        when(installmentRepository.existsByWorkIdAndStatus(
+                workId,
+                PublicationStatus.PUBLISHED
+        )).thenReturn(true);
 
         boolean result =
                 publicationService.hasPublishedContent(workId);
@@ -868,6 +844,7 @@ class PublicationServiceTests {
 
         when(installment.getId()).thenReturn(installmentId);
         when(installment.getWorkId()).thenReturn(workId);
+
         when(installment.getStatus())
                 .thenReturn(PublicationStatus.PUBLISHED);
 
@@ -881,8 +858,7 @@ class PublicationServiceTests {
         assertThat(reference.installmentId()).isEqualTo(installmentId);
         assertThat(reference.workId()).isEqualTo(workId);
 
-        verify(catalogService)
-                .hasPublicVisibility(workId);
+        verify(catalogService).hasPublicVisibility(workId);
     }
 
     @Test
@@ -897,12 +873,11 @@ class PublicationServiceTests {
         when(installment.getNumber()).thenReturn(1);
         when(installment.getTitle()).thenReturn("Issue One");
 
-        when(
-                installmentRepository
-                        .findByWorkIdAndStatusOrderByNumberAscCreatedAtAsc(
-                                workId,
-                                PublicationStatus.PUBLISHED
-                        )
+        when(installmentRepository
+                .findByWorkIdAndStatusOrderByNumberAscCreatedAtAsc(
+                        workId,
+                        PublicationStatus.PUBLISHED
+                )
         ).thenReturn(List.of(installment));
 
         when(catalogService.hasPublicVisibility(workId))
@@ -917,10 +892,7 @@ class PublicationServiceTests {
                                 WorkType.GRAPHIC_NOVEL,
                                 ReadingDirection.LEFT_TO_RIGHT,
                                 PresentationMode.SINGLE_PAGE,
-                                Set.of(
-                                        Genre.SCI_FI,
-                                        Genre.ADVENTURE
-                                ),
+                                Set.of(Genre.SCI_FI, Genre.ADVENTURE),
                                 true
                         )
                 );
@@ -931,12 +903,16 @@ class PublicationServiceTests {
         assertThat(result.hasCover()).isTrue();
         assertThat(result.id()).isEqualTo(workId);
         assertThat(result.title()).isEqualTo("Metopa Origins");
+
         assertThat(result.description())
                 .isEqualTo("A science fiction graphic novel.");
+
         assertThat(result.type())
                 .isEqualTo(WorkType.GRAPHIC_NOVEL);
+
         assertThat(result.readingDirection())
                 .isEqualTo(ReadingDirection.LEFT_TO_RIGHT);
+
         assertThat(result.presentationMode())
                 .isEqualTo(PresentationMode.SINGLE_PAGE);
 
@@ -956,11 +932,8 @@ class PublicationServiceTests {
         assertThat(summary.number()).isEqualTo(1);
         assertThat(summary.title()).isEqualTo("Issue One");
 
-        verify(catalogService)
-                .hasPublicVisibility(workId);
-
-        verify(catalogService)
-                .findWorkDetails(workId);
+        verify(catalogService).hasPublicVisibility(workId);
+        verify(catalogService).findWorkDetails(workId);
     }
 
     @Test
@@ -975,12 +948,11 @@ class PublicationServiceTests {
         when(installment.getNumber()).thenReturn(1);
         when(installment.getTitle()).thenReturn("Issue One");
 
-        when(
-                installmentRepository
-                        .findByWorkIdAndStatusOrderByNumberAscCreatedAtAsc(
-                                workId,
-                                PublicationStatus.PUBLISHED
-                        )
+        when(installmentRepository
+                .findByWorkIdAndStatusOrderByNumberAscCreatedAtAsc(
+                        workId,
+                        PublicationStatus.PUBLISHED
+                )
         ).thenReturn(List.of(installment));
 
         when(catalogService.hasPublicVisibility(workId))
@@ -990,8 +962,7 @@ class PublicationServiceTests {
                 publicationService.findPublishedWork(workId)
         ).isInstanceOf(PublishedWorkNotFoundException.class);
 
-        verify(catalogService)
-                .hasPublicVisibility(workId);
+        verify(catalogService).hasPublicVisibility(workId);
 
         verify(catalogService, never())
                 .findWorkDetails(workId);
@@ -1001,12 +972,11 @@ class PublicationServiceTests {
     void shouldRejectWorkWithoutPublishedContent() {
         UUID workId = UUID.randomUUID();
 
-        when(
-                installmentRepository
-                        .findByWorkIdAndStatusOrderByNumberAscCreatedAtAsc(
-                                workId,
-                                PublicationStatus.PUBLISHED
-                        )
+        when(installmentRepository
+                .findByWorkIdAndStatusOrderByNumberAscCreatedAtAsc(
+                        workId,
+                        PublicationStatus.PUBLISHED
+                )
         ).thenReturn(List.of());
 
         assertThatThrownBy(() ->
@@ -1040,12 +1010,11 @@ class PublicationServiceTests {
         when(second.getNumber()).thenReturn(2);
         when(second.getTitle()).thenReturn(null);
 
-        when(
-                installmentRepository
-                        .findByWorkIdAndStatusOrderByNumberAscCreatedAtAsc(
-                                workId,
-                                PublicationStatus.PUBLISHED
-                        )
+        when(installmentRepository
+                .findByWorkIdAndStatusOrderByNumberAscCreatedAtAsc(
+                        workId,
+                        PublicationStatus.PUBLISHED
+                )
         ).thenReturn(List.of(first, second));
 
         List<PublishedInstallmentSummary> result =
@@ -1068,56 +1037,41 @@ class PublicationServiceTests {
         UUID workId = UUID.randomUUID();
         byte[] content = "cover-content".getBytes();
 
-        when(
-                installmentRepository.existsByWorkIdAndStatus(
-                        workId,
-                        PublicationStatus.PUBLISHED
-                )
-        ).thenReturn(true);
+        when(installmentRepository.existsByWorkIdAndStatus(
+                workId,
+                PublicationStatus.PUBLISHED
+        )).thenReturn(true);
 
         when(catalogService.hasPublicVisibility(workId))
                 .thenReturn(true);
 
         when(catalogService.findWorkCover(workId))
                 .thenReturn(
-                        new WorkCoverContent(
-                                "image/webp",
-                                content
-                        )
+                        new WorkCoverContent("image/webp", content)
                 );
 
         PublishedWorkCoverContent result =
                 publicationService.findPublishedWorkCover(workId);
 
-        assertThat(result.contentType())
-                .isEqualTo("image/webp");
+        assertThat(result.contentType()).isEqualTo("image/webp");
+        assertThat(result.content()).isEqualTo(content);
 
-        assertThat(result.content())
-                .isEqualTo(content);
-
-        verify(catalogService)
-                .hasPublicVisibility(workId);
-
-        verify(catalogService)
-                .findWorkCover(workId);
+        verify(catalogService).hasPublicVisibility(workId);
+        verify(catalogService).findWorkCover(workId);
     }
 
     @Test
     void shouldHideCoverForWorkWithoutPublishedContent() {
         UUID workId = UUID.randomUUID();
 
-        when(
-                installmentRepository.existsByWorkIdAndStatus(
-                        workId,
-                        PublicationStatus.PUBLISHED
-                )
-        ).thenReturn(false);
+        when(installmentRepository.existsByWorkIdAndStatus(
+                workId,
+                PublicationStatus.PUBLISHED
+        )).thenReturn(false);
 
         assertThatThrownBy(() ->
                 publicationService.findPublishedWorkCover(workId)
-        ).isInstanceOf(
-                PublishedWorkCoverNotFoundException.class
-        );
+        ).isInstanceOf(PublishedWorkCoverNotFoundException.class);
 
         verify(catalogService, never())
                 .hasPublicVisibility(workId);
@@ -1131,13 +1085,12 @@ class PublicationServiceTests {
         UUID userId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        "Original Title"
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                "Original Title"
+        );
 
         UpdateInstallmentCommand command =
                 new UpdateInstallmentCommand(
@@ -1146,22 +1099,18 @@ class PublicationServiceTests {
                         "  Updated Title  "
                 );
 
-        when(
-                installmentRepository.findByIdForUpdate(
-                        installment.getId()
-                )
-        ).thenReturn(Optional.of(installment));
+        when(installmentRepository.findByIdForUpdate(
+                installment.getId()
+        )).thenReturn(Optional.of(installment));
 
         when(catalogService.findWork(workId))
                 .thenReturn(new WorkReference(workId, userId));
 
-        when(
-                installmentRepository.existsByWorkIdAndTypeAndNumber(
-                        workId,
-                        InstallmentType.ISSUE,
-                        2
-                )
-        ).thenReturn(false);
+        when(installmentRepository.existsByWorkIdAndTypeAndNumber(
+                workId,
+                InstallmentType.ISSUE,
+                2
+        )).thenReturn(false);
 
         publicationService.updateInstallment(
                 userId,
@@ -1194,13 +1143,12 @@ class PublicationServiceTests {
         UUID userId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        "Original Title"
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                "Original Title"
+        );
 
         UpdateInstallmentCommand command =
                 new UpdateInstallmentCommand(
@@ -1209,11 +1157,9 @@ class PublicationServiceTests {
                         "Updated Title"
                 );
 
-        when(
-                installmentRepository.findByIdForUpdate(
-                        installment.getId()
-                )
-        ).thenReturn(Optional.of(installment));
+        when(installmentRepository.findByIdForUpdate(
+                installment.getId()
+        )).thenReturn(Optional.of(installment));
 
         when(catalogService.findWork(workId))
                 .thenReturn(new WorkReference(workId, userId));
@@ -1243,13 +1189,12 @@ class PublicationServiceTests {
         UUID userId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        "Original Title"
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                "Original Title"
+        );
 
         UpdateInstallmentCommand command =
                 new UpdateInstallmentCommand(
@@ -1258,22 +1203,18 @@ class PublicationServiceTests {
                         "Updated Title"
                 );
 
-        when(
-                installmentRepository.findByIdForUpdate(
-                        installment.getId()
-                )
-        ).thenReturn(Optional.of(installment));
+        when(installmentRepository.findByIdForUpdate(
+                installment.getId()
+        )).thenReturn(Optional.of(installment));
 
         when(catalogService.findWork(workId))
                 .thenReturn(new WorkReference(workId, userId));
 
-        when(
-                installmentRepository.existsByWorkIdAndTypeAndNumber(
-                        workId,
-                        InstallmentType.ISSUE,
-                        2
-                )
-        ).thenReturn(true);
+        when(installmentRepository.existsByWorkIdAndTypeAndNumber(
+                workId,
+                InstallmentType.ISSUE,
+                2
+        )).thenReturn(true);
 
         assertThatThrownBy(() ->
                 publicationService.updateInstallment(
@@ -1295,13 +1236,12 @@ class PublicationServiceTests {
         UUID userId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        "Published Title"
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                "Published Title"
+        );
 
         installment.publish();
 
@@ -1312,11 +1252,9 @@ class PublicationServiceTests {
                         "Updated Title"
                 );
 
-        when(
-                installmentRepository.findByIdForUpdate(
-                        installment.getId()
-                )
-        ).thenReturn(Optional.of(installment));
+        when(installmentRepository.findByIdForUpdate(
+                installment.getId()
+        )).thenReturn(Optional.of(installment));
 
         assertThatThrownBy(() ->
                 publicationService.updateInstallment(
@@ -1350,31 +1288,27 @@ class PublicationServiceTests {
         UUID ownerId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment firstInstallment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        "Chapter One"
-                );
+        Installment firstInstallment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                "Chapter One"
+        );
 
         firstInstallment.publish();
 
-        Installment secondInstallment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        2,
-                        "Chapter Two"
-                );
+        Installment secondInstallment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                2,
+                "Chapter Two"
+        );
 
         when(catalogService.findWork(workId))
                 .thenReturn(new WorkReference(workId, ownerId));
 
-        when(
-                installmentRepository.findByWorkIdOrderByNumberAscCreatedAtAsc(
-                        workId
-                )
+        when(installmentRepository
+                .findByWorkIdOrderByNumberAscCreatedAtAsc(workId)
         ).thenReturn(
                 List.of(firstInstallment, secondInstallment)
         );
@@ -1389,19 +1323,26 @@ class PublicationServiceTests {
 
         assertThat(installments.get(0).id())
                 .isEqualTo(firstInstallment.getId());
+
         assertThat(installments.get(0).type())
                 .isEqualTo(InstallmentType.CHAPTER);
+
         assertThat(installments.get(0).number()).isEqualTo(1);
+
         assertThat(installments.get(0).title())
                 .isEqualTo("Chapter One");
+
         assertThat(installments.get(0).status())
                 .isEqualTo(PublicationStatus.PUBLISHED);
 
         assertThat(installments.get(1).id())
                 .isEqualTo(secondInstallment.getId());
+
         assertThat(installments.get(1).number()).isEqualTo(2);
+
         assertThat(installments.get(1).title())
                 .isEqualTo("Chapter Two");
+
         assertThat(installments.get(1).status())
                 .isEqualTo(PublicationStatus.DRAFT);
 
@@ -1438,29 +1379,26 @@ class PublicationServiceTests {
         UUID ownerId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        "Chapter One"
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                "Chapter One"
+        );
 
-        Page firstPage =
-                new Page(
-                        installment.getId(),
-                        1,
-                        "installments/example/page-1",
-                        "image/jpeg"
-                );
+        Page firstPage = new Page(
+                installment.getId(),
+                1,
+                "installments/example/page-1",
+                "image/jpeg"
+        );
 
-        Page secondPage =
-                new Page(
-                        installment.getId(),
-                        2,
-                        "installments/example/page-2",
-                        "image/webp"
-                );
+        Page secondPage = new Page(
+                installment.getId(),
+                2,
+                "installments/example/page-2",
+                "image/webp"
+        );
 
         when(installmentRepository.findById(installment.getId()))
                 .thenReturn(Optional.of(installment));
@@ -1468,11 +1406,9 @@ class PublicationServiceTests {
         when(catalogService.findWork(workId))
                 .thenReturn(new WorkReference(workId, ownerId));
 
-        when(
-                pageRepository.findByInstallmentIdOrderByNumberAsc(
-                        installment.getId()
-                )
-        ).thenReturn(List.of(firstPage, secondPage));
+        when(pageRepository.findByInstallmentIdOrderByNumberAsc(
+                installment.getId()
+        )).thenReturn(List.of(firstPage, secondPage));
 
         CreatorInstallmentView result =
                 publicationService.findCreatorInstallment(
@@ -1516,13 +1452,12 @@ class PublicationServiceTests {
         UUID anotherUserId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        "Private Draft"
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                "Private Draft"
+        );
 
         when(installmentRepository.findById(installment.getId()))
                 .thenReturn(Optional.of(installment));
@@ -1550,21 +1485,19 @@ class PublicationServiceTests {
         UUID ownerId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
-        Page page =
-                new Page(
-                        installment.getId(),
-                        1,
-                        "installments/example/page-file",
-                        "image/jpeg"
-                );
+        Page page = new Page(
+                installment.getId(),
+                1,
+                "installments/example/page-file",
+                "image/jpeg"
+        );
 
         byte[] content = "page-content".getBytes();
 
@@ -1602,21 +1535,19 @@ class PublicationServiceTests {
         UUID anotherUserId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
-        Page page =
-                new Page(
-                        installment.getId(),
-                        1,
-                        "installments/example/private-page",
-                        "image/jpeg"
-                );
+        Page page = new Page(
+                installment.getId(),
+                1,
+                "installments/example/private-page",
+                "image/jpeg"
+        );
 
         when(pageRepository.findById(page.getId()))
                 .thenReturn(Optional.of(page));
@@ -1645,27 +1576,23 @@ class PublicationServiceTests {
         UUID ownerId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
-        Page page =
-                new Page(
-                        installment.getId(),
-                        1,
-                        "installments/example/page-file",
-                        "image/jpeg"
-                );
+        Page page = new Page(
+                installment.getId(),
+                1,
+                "installments/example/page-file",
+                "image/jpeg"
+        );
 
-        when(
-                installmentRepository.findByIdForUpdate(
-                        installment.getId()
-                )
-        ).thenReturn(Optional.of(installment));
+        when(installmentRepository.findByIdForUpdate(
+                installment.getId()
+        )).thenReturn(Optional.of(installment));
 
         when(catalogService.findWork(workId))
                 .thenReturn(new WorkReference(workId, ownerId));
@@ -1711,6 +1638,7 @@ class PublicationServiceTests {
 
         deletionOrder.verify(pageRepository).delete(page);
         deletionOrder.verify(pageRepository).flush();
+
         deletionOrder.verify(binaryStorage)
                 .delete(page.getStorageKey());
     }
@@ -1721,19 +1649,16 @@ class PublicationServiceTests {
         UUID anotherUserId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
-        when(
-                installmentRepository.findByIdForUpdate(
-                        installment.getId()
-                )
-        ).thenReturn(Optional.of(installment));
+        when(installmentRepository.findByIdForUpdate(
+                installment.getId()
+        )).thenReturn(Optional.of(installment));
 
         when(catalogService.findWork(workId))
                 .thenReturn(new WorkReference(workId, ownerId));
@@ -1763,21 +1688,18 @@ class PublicationServiceTests {
         UUID userId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
         installment.publish();
 
-        when(
-                installmentRepository.findByIdForUpdate(
-                        installment.getId()
-                )
-        ).thenReturn(Optional.of(installment));
+        when(installmentRepository.findByIdForUpdate(
+                installment.getId()
+        )).thenReturn(Optional.of(installment));
 
         assertThatThrownBy(() ->
                 publicationService.deletePage(
@@ -1807,35 +1729,30 @@ class PublicationServiceTests {
         UUID ownerId = UUID.randomUUID();
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        null
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                null
+        );
 
-        Installment anotherInstallment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        2,
-                        null
-                );
+        Installment anotherInstallment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                2,
+                null
+        );
 
-        Page page =
-                new Page(
-                        anotherInstallment.getId(),
-                        1,
-                        "installments/example/other-page",
-                        "image/jpeg"
-                );
+        Page page = new Page(
+                anotherInstallment.getId(),
+                1,
+                "installments/example/other-page",
+                "image/jpeg"
+        );
 
-        when(
-                installmentRepository.findByIdForUpdate(
-                        installment.getId()
-                )
-        ).thenReturn(Optional.of(installment));
+        when(installmentRepository.findByIdForUpdate(
+                installment.getId()
+        )).thenReturn(Optional.of(installment));
 
         when(catalogService.findWork(workId))
                 .thenReturn(new WorkReference(workId, ownerId));
@@ -1892,10 +1809,13 @@ class PublicationServiceTests {
                 );
 
         assertThat(result.getContent()).hasSize(1);
+
         assertThat(result.getContent().getFirst().id())
                 .isEqualTo(workId);
+
         assertThat(result.getContent().getFirst().title())
                 .isEqualTo("Metopa Origins");
+
         assertThat(result.getContent().getFirst().hasCover())
                 .isTrue();
 
@@ -1907,8 +1827,7 @@ class PublicationServiceTests {
         verify(installmentRepository)
                 .findPublishedWorkIds(pageable);
 
-        verify(catalogService)
-                .findWorkSummary(workId);
+        verify(catalogService).findWorkSummary(workId);
     }
 
     @Test
@@ -1916,12 +1835,10 @@ class PublicationServiceTests {
         UUID workId = UUID.randomUUID();
         PageRequest pageable = PageRequest.of(1, 2);
 
-        when(
-                installmentRepository.findPublishedWorkIdsByGenre(
-                        Genre.SCI_FI.name(),
-                        pageable
-                )
-        ).thenReturn(
+        when(installmentRepository.findPublishedWorkIdsByGenre(
+                Genre.SCI_FI.name(),
+                pageable
+        )).thenReturn(
                 new PageImpl<>(
                         List.of(workId),
                         pageable,
@@ -1935,10 +1852,7 @@ class PublicationServiceTests {
                                 workId,
                                 "Metopa Origins",
                                 WorkType.GRAPHIC_NOVEL,
-                                Set.of(
-                                        Genre.SCI_FI,
-                                        Genre.ADVENTURE
-                                ),
+                                Set.of(Genre.SCI_FI, Genre.ADVENTURE),
                                 true
                         )
                 );
@@ -1950,10 +1864,13 @@ class PublicationServiceTests {
                 );
 
         assertThat(result.getContent()).hasSize(1);
+
         assertThat(result.getContent().getFirst().id())
                 .isEqualTo(workId);
+
         assertThat(result.getContent().getFirst().title())
                 .isEqualTo("Metopa Origins");
+
         assertThat(result.getContent().getFirst().genres())
                 .containsExactlyInAnyOrder(
                         Genre.SCI_FI,
@@ -1971,8 +1888,7 @@ class PublicationServiceTests {
                         pageable
                 );
 
-        verify(catalogService)
-                .findWorkSummary(workId);
+        verify(catalogService).findWorkSummary(workId);
     }
 
     @Test
@@ -1980,12 +1896,10 @@ class PublicationServiceTests {
         UUID workId = UUID.randomUUID();
         PageRequest pageable = PageRequest.of(0, 1);
 
-        when(
-                installmentRepository.findPublishedWorkIdsByTitle(
-                        "%DRAGÃO%",
-                        pageable
-                )
-        ).thenReturn(
+        when(installmentRepository.findPublishedWorkIdsByTitle(
+                "%DRAGÃO%",
+                pageable
+        )).thenReturn(
                 new PageImpl<>(
                         List.of(workId),
                         pageable,
@@ -2017,11 +1931,9 @@ class PublicationServiceTests {
                 result.getContent().getFirst();
 
         assertThat(summary.id()).isEqualTo(workId);
-        assertThat(summary.title())
-                .isEqualTo("A Lenda do Dragão");
+        assertThat(summary.title()).isEqualTo("A Lenda do Dragão");
         assertThat(summary.type()).isEqualTo(WorkType.COMIC);
-        assertThat(summary.genres())
-                .containsExactly(Genre.ADVENTURE);
+        assertThat(summary.genres()).containsExactly(Genre.ADVENTURE);
         assertThat(summary.hasCover()).isTrue();
 
         assertThat(result.getNumber()).isZero();
@@ -2043,13 +1955,11 @@ class PublicationServiceTests {
         UUID workId = UUID.randomUUID();
         PageRequest pageable = PageRequest.of(1, 1);
 
-        when(
-                installmentRepository.findPublishedWorkIdsByTitleAndGenre(
-                        "%dragon%",
-                        Genre.SCI_FI.name(),
-                        pageable
-                )
-        ).thenReturn(
+        when(installmentRepository.findPublishedWorkIdsByTitleAndGenre(
+                "%dragon%",
+                Genre.SCI_FI.name(),
+                pageable
+        )).thenReturn(
                 new PageImpl<>(
                         List.of(workId),
                         pageable,
@@ -2063,10 +1973,7 @@ class PublicationServiceTests {
                                 workId,
                                 "Dragon Galaxy",
                                 WorkType.GRAPHIC_NOVEL,
-                                Set.of(
-                                        Genre.SCI_FI,
-                                        Genre.ADVENTURE
-                                ),
+                                Set.of(Genre.SCI_FI, Genre.ADVENTURE),
                                 false
                         )
                 );
@@ -2085,11 +1992,16 @@ class PublicationServiceTests {
 
         assertThat(summary.id()).isEqualTo(workId);
         assertThat(summary.title()).isEqualTo("Dragon Galaxy");
+
+        assertThat(summary.type())
+                .isEqualTo(WorkType.GRAPHIC_NOVEL);
+
         assertThat(summary.genres())
                 .containsExactlyInAnyOrder(
                         Genre.SCI_FI,
                         Genre.ADVENTURE
                 );
+
         assertThat(summary.hasCover()).isFalse();
 
         assertThat(result.getNumber()).isEqualTo(1);
@@ -2142,12 +2054,10 @@ class PublicationServiceTests {
     void shouldIgnoreBlankTitleAndPreserveGenreFilter() {
         PageRequest pageable = PageRequest.of(0, 20);
 
-        when(
-                installmentRepository.findPublishedWorkIdsByGenre(
-                        Genre.SCI_FI.name(),
-                        pageable
-                )
-        ).thenReturn(
+        when(installmentRepository.findPublishedWorkIdsByGenre(
+                Genre.SCI_FI.name(),
+                pageable
+        )).thenReturn(
                 new PageImpl<>(
                         List.of(),
                         pageable,
@@ -2181,12 +2091,10 @@ class PublicationServiceTests {
 
         String expectedPattern = "%100!%!_!!%";
 
-        when(
-                installmentRepository.findPublishedWorkIdsByTitle(
-                        expectedPattern,
-                        pageable
-                )
-        ).thenReturn(
+        when(installmentRepository.findPublishedWorkIdsByTitle(
+                expectedPattern,
+                pageable
+        )).thenReturn(
                 new PageImpl<>(
                         List.of(),
                         pageable,
@@ -2217,12 +2125,10 @@ class PublicationServiceTests {
     void shouldReturnEmptyPageWhenTitleHasNoMatches() {
         PageRequest pageable = PageRequest.of(0, 10);
 
-        when(
-                installmentRepository.findPublishedWorkIdsByTitle(
-                        "%not-found%",
-                        pageable
-                )
-        ).thenReturn(
+        when(installmentRepository.findPublishedWorkIdsByTitle(
+                "%not-found%",
+                pageable
+        )).thenReturn(
                 new PageImpl<>(
                         List.of(),
                         pageable,
@@ -2257,24 +2163,19 @@ class PublicationServiceTests {
     void shouldHideCoverForRestrictedPublishedWork() {
         UUID workId = UUID.randomUUID();
 
-        when(
-                installmentRepository.existsByWorkIdAndStatus(
-                        workId,
-                        PublicationStatus.PUBLISHED
-                )
-        ).thenReturn(true);
+        when(installmentRepository.existsByWorkIdAndStatus(
+                workId,
+                PublicationStatus.PUBLISHED
+        )).thenReturn(true);
 
         when(catalogService.hasPublicVisibility(workId))
                 .thenReturn(false);
 
         assertThatThrownBy(() ->
                 publicationService.findPublishedWorkCover(workId)
-        ).isInstanceOf(
-                PublishedWorkCoverNotFoundException.class
-        );
+        ).isInstanceOf(PublishedWorkCoverNotFoundException.class);
 
-        verify(catalogService)
-                .hasPublicVisibility(workId);
+        verify(catalogService).hasPublicVisibility(workId);
 
         verify(catalogService, never())
                 .findWorkCover(workId);
@@ -2284,23 +2185,21 @@ class PublicationServiceTests {
     void shouldHidePublishedPageReferenceForRestrictedWork() {
         UUID workId = UUID.randomUUID();
 
-        Installment installment =
-                new Installment(
-                        workId,
-                        InstallmentType.CHAPTER,
-                        1,
-                        "Restricted Chapter"
-                );
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                "Restricted Chapter"
+        );
 
         installment.publish();
 
-        Page page =
-                new Page(
-                        installment.getId(),
-                        1,
-                        "installments/example/restricted-reference",
-                        "image/jpeg"
-                );
+        Page page = new Page(
+                installment.getId(),
+                1,
+                "installments/example/restricted-reference",
+                "image/jpeg"
+        );
 
         when(pageRepository.findById(page.getId()))
                 .thenReturn(Optional.of(page));
@@ -2312,9 +2211,7 @@ class PublicationServiceTests {
                 publicationService.findPublishedPageReference(
                         page.getId()
                 )
-        ).isInstanceOf(
-                PublishedPageNotFoundException.class
-        );
+        ).isInstanceOf(PublishedPageNotFoundException.class);
 
         verify(catalogService)
                 .hasPublicVisibility(workId);

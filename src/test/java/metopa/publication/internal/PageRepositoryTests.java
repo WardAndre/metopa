@@ -8,6 +8,7 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.UUID;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -93,5 +94,59 @@ class PageRepositoryTests {
                 "LEFT_TO_RIGHT",
                 "SINGLE_PAGE"
         );
+    }
+
+    @Test
+    void shouldFindReferencedPageStorageKeys() {
+        UUID workId = UUID.randomUUID();
+
+        insertTestWork(workId);
+
+        Installment installment = new Installment(
+                workId,
+                InstallmentType.CHAPTER,
+                1,
+                "Test Chapter"
+        );
+
+        Installment savedInstallment =
+                installmentRepository.saveAndFlush(installment);
+
+        String firstKey =
+                "installments/"
+                        + savedInstallment.getId()
+                        + "/"
+                        + UUID.randomUUID();
+
+        String secondKey =
+                "installments/"
+                        + savedInstallment.getId()
+                        + "/"
+                        + UUID.randomUUID();
+
+        Page firstPage = new Page(
+                savedInstallment.getId(),
+                1,
+                firstKey,
+                "image/jpeg"
+        );
+
+        Page secondPage = new Page(
+                savedInstallment.getId(),
+                2,
+                secondKey,
+                "image/png"
+        );
+
+        pageRepository.saveAllAndFlush(
+                List.of(firstPage, secondPage)
+        );
+
+        List<String> keys =
+                pageRepository.findReferencedPageStorageKeys();
+
+        assertThat(keys)
+                .contains(firstKey, secondKey)
+                .doesNotContainNull();
     }
 }
