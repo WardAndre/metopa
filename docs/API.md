@@ -6,6 +6,8 @@ A API permite gerenciar contas, autenticação, obras, installments, páginas, b
 
 Este documento descreve os contratos implementados no backend. Os exemplos utilizam identificadores UUID e dados ilustrativos.
 
+A reconciliação de arquivos órfãos é uma operação de manutenção executada por linha de comando (CLI), com o profile `reconciliation`. Não há endpoint HTTP para essa operação. As instruções de execução estão no [README](../README.md).
+
 ## Visão geral
 
 URL base da aplicação local:
@@ -493,9 +495,10 @@ Quando uma capa existente é substituída:
 
 1. o backend adquire um bloqueio pessimista na linha da obra;
 2. a propriedade da obra é validada;
-3. o novo arquivo é armazenado através de `BinaryStorage`;
-4. a nova referência é persistida no PostgreSQL;
-5. após o commit, o arquivo da capa anterior é removido.
+3. o serviço adquire um advisory lock compartilhado, vinculado à transação PostgreSQL, através de `StorageOperationGuard`;
+4. o novo arquivo é armazenado através de `BinaryStorage`;
+5. a nova referência é persistida no PostgreSQL;
+6. após o commit, o arquivo da capa anterior é removido.
 
 Se a transação sofrer rollback, a referência anterior permanece preservada e o novo arquivo é removido através de compensação transacional.
 
@@ -1032,7 +1035,7 @@ Regras:
 - o `storageKey` é gerado internamente;
 - os metadados são persistidos no PostgreSQL.
 
-O upload inclui compensação transacional.
+O upload inclui compensação transacional. Após validar as regras de negócio e antes de armazenar o arquivo, o serviço adquire um advisory lock compartilhado, vinculado à transação PostgreSQL, através de `StorageOperationGuard`.
 
 Após o armazenamento físico, o serviço registra um callback através de `TransactionSynchronization.afterCompletion()`.
 
@@ -2255,7 +2258,17 @@ Essas operações não constituem uma transação distribuída entre PostgreSQL 
 
 Falhas abruptas da aplicação ou erros durante a limpeza física podem produzir arquivos órfãos.
 
-A reconciliação desses arquivos constitui uma etapa futura do backend MVP.
+Para tratar arquivos órfãos, o backend disponibiliza uma operação de reconciliação via CLI, independente da API HTTP.
+
+A reconciliação considera somente arquivos regulares com chaves de armazenamento gerenciadas. O inventário é comparado com todas as referências persistidas de capas e páginas, inclusive as de obras `RESTRICTED` e installments `DRAFT`. A ausência de publicação ou de visibilidade pública não torna um arquivo órfão.
+
+Os uploads de capas e páginas adquirem um advisory lock compartilhado antes da gravação física. No modo `delete`, a reconciliação adquire o lock exclusivo correspondente, na mesma base de dados, antes de recalcular os candidatos e processar as exclusões. Os locks são vinculados às transações PostgreSQL e complementam os bloqueios pessimistas das entidades.
+
+O modo `dry-run` é o padrão e não exclui arquivos. Como a simulação não adquire o lock exclusivo, seus resultados podem incluir arquivos de uploads ainda não confirmados. O modo `delete` recalcula os candidatos sob o lock exclusivo; não reutiliza o resultado de uma simulação anterior.
+
+A reconciliação não modifica os contratos HTTP, não exclui registros de obras ou páginas e não recupera arquivos referenciados que estejam ausentes do filesystem. Seu uso exige que o banco de dados e o diretório de armazenamento correspondam ao mesmo ambiente e que os processos responsáveis pelos uploads respeitem o protocolo de locks.
+
+Para instruções operacionais e detalhes sobre consistência, segurança e limitações, consulte o [README](../README.md) e a [Arquitetura](ARCHITECTURE.md).
 
 ### Integridade referencial
 

@@ -2,16 +2,16 @@
 
 Documentação da estratégia de testes automatizados do backend do Metopa.
 
-Os testes são utilizados para validar regras de domínio, persistência, autenticação, autorização, contratos HTTP, modularidade, descoberta pública, moderação administrativa, armazenamento binário, consistência transacional e concorrência.
+Os testes são utilizados para validar regras de domínio, persistência, autenticação, autorização, contratos HTTP, modularidade, descoberta pública, moderação administrativa, armazenamento binário, consistência transacional, concorrência e reconciliação de arquivos órfãos.
 
-O projeto utiliza Java 25, Spring Boot 4.1.1, JUnit, Mockito, Spring Test e PostgreSQL 18.
+O projeto utiliza Java 25, Spring Boot 4.1.1, JUnit, Mockito, Spring Test e PostgreSQL 18.6.
 
 ## 1. Estado atual
 
 A última execução local completa da suíte apresentou:
 
 ```text
-Tests run: 441
+Tests run: 495
 Failures: 0
 Errors: 0
 Skipped: 0
@@ -19,17 +19,19 @@ Skipped: 0
 BUILD SUCCESS
 ```
 
-A execução foi realizada em **21 de novembro de 2026**, através do comando:
+A execução foi realizada em **28 de novembro de 2026**, através do comando:
 
 ```bash
-./mvnw clean verify
+./scripts/test-backend.sh
 ```
 
-O tempo total registrado foi de aproximadamente 3 minutos e 23 segundos.
+O script recriou `metopa_test` e executou `./mvnw clean verify`. O tempo total registrado foi de 2 minutos e 55 segundos, com código de saída `0`.
+
+O JAR `target/metopa-0.0.1-SNAPSHOT.jar`, com aproximadamente 60 MB, foi gerado e reempacotado com as dependências do Spring Boot. A execução direta do artefato em modo `dry-run` também foi validada.
 
 Além dos testes automatizados, o Maven concluiu o empacotamento da aplicação como um JAR executável do Spring Boot.
 
-Os checks do GitHub Actions também foram aprovados durante o Pull Request da moderação mínima e após o merge na branch `main`.
+Os checks do GitHub Actions foram aprovados durante o Pull Request da moderação mínima e após o merge na branch `main`. A validação local da reconciliação está concluída; a aprovação do CI e o merge de `feature/orphan-file-reconciliation` ainda estão pendentes.
 
 ### Histórico de validações
 
@@ -39,10 +41,13 @@ Os checks do GitHub Actions também foram aprovados durante o Pull Request da mo
 | 02/11/2026 | 273 | Exclusão de obras e integridade referencial |
 | 07/11/2026 | 304 | Descoberta pública paginada e busca por título |
 | 21/11/2026 | 441 | Moderação mínima, visibilidade, autorização administrativa e auditoria |
+| 28/11/2026 | 495 | Reconciliação de arquivos órfãos, segurança do filesystem, advisory locks e regressão em ambiente isolado |
 
 O histórico representa as validações completas registradas durante o desenvolvimento.
 
 A evolução de 304 para 441 testes também inclui ajustes e testes de regressão relacionados aos módulos existentes.
+
+A evolução de 441 para 495 testes inclui 54 testes adicionais em relação à validação anterior, além de ajustes nos testes existentes. Na primeira regressão da reconciliação, 490 de 495 testes passaram; quatro erros decorreram de mocks ausentes e um da configuração do datasource. Após as correções, os 70 testes direcionados e a suíte completa foram aprovados.
 
 A quantidade de testes não representa, isoladamente, uma medida de qualidade ou cobertura percentual.
 
@@ -100,6 +105,17 @@ A implementação da moderação mínima ampliou a cobertura para:
 - visibilidade dos conteúdos públicos;
 - preservação do histórico de moderação.
 
+A reconciliação de arquivos órfãos acrescentou cenários relacionados a:
+
+- inventário de arquivos gerenciados e formato canônico das chaves;
+- proteção contra caminhos inválidos, links simbólicos e tipos de arquivo incompatíveis;
+- preservação de referências de capas e páginas, inclusive de obras restritas e conteúdo em draft;
+- identificação de candidatos sem exclusão no modo `dry-run`;
+- exclusão de candidatos no modo `delete`, sob advisory lock exclusivo;
+- coordenação com uploads em transações ainda abertas;
+- falhas de inventário, consultas e exclusão, com recálculo em nova execução;
+- idempotência e configuração do CLI.
+
 A suíte também mantém a cobertura de consistência transacional das capas, incluindo compensação após rollback, limpeza após commit e operações concorrentes.
 
 A migration V10 introduziu foreign keys entre `work` e as tabelas `installment`, `library_entry` e `reading_progress`.
@@ -139,6 +155,8 @@ A estratégia de testes busca:
 - validar a visibilidade pública das obras;
 - impedir alterações parciais em operações transacionais;
 - permitir a evolução incremental do MVP;
+- verificar a reconciliação de arquivos sem referência e a preservação de conteúdo válido;
+- validar a coordenação de uploads com operações de manutenção;
 - fornecer feedback automatizado através da CI.
 
 O Metopa utiliza testes automatizados como parte do fluxo de desenvolvimento, especialmente em alterações que envolvem persistência, segurança, consultas públicas, operações destrutivas e transições de estado.
@@ -190,6 +208,8 @@ Os testes de remoção de capas verificam:
 
 Os testes de visibilidade verificam as regras de domínio associadas aos estados `PUBLIC` e `RESTRICTED`.
 
+`CatalogServiceTests` utiliza um mock de `StorageOperationGuard` e verifica com `InOrder` a aquisição do lock compartilhado antes de `BinaryStorage.store()`, inclusive nos fluxos de substituição com commit ou rollback. Uploads rejeitados por falta de propriedade não devem adquirir o lock nem armazenar arquivos.
+
 #### Publication
 
 Os testes de `PublicationService` verificam a seleção das consultas conforme os filtros.
@@ -209,6 +229,8 @@ Esses testes utilizam mocks e não executam diretamente o operador PostgreSQL `I
 
 A correspondência real é verificada por testes de persistência.
 
+`PublicationServiceTests` verifica a ordem entre `lockForUpload()`, armazenamento e persistência da página. Os cenários de upload rejeitado verificam que o lock e a gravação física não são executados.
+
 #### Moderation
 
 Os testes unitários verificam:
@@ -225,6 +247,12 @@ Os testes unitários verificam:
 As regras das entidades são verificadas independentemente dos controllers HTTP.
 
 Os testes do serviço verificam a orquestração das dependências, sem substituir os testes transacionais com PostgreSQL.
+
+#### Media e Reconciliation
+
+`LocalBinaryStorageTests` utiliza filesystem de teste real para verificar o contrato de armazenamento, sem depender de PostgreSQL. `OrphanFileReconciliationServiceTests` utiliza mocks das APIs de catálogo, publicação, armazenamento, guard e gerenciador de transações para verificar a seleção dos candidatos e o comportamento diante de falhas.
+
+`OrphanFileReconciliationRunnerTests` verifica a seleção dos modos, os logs e a propagação de exceções. `OrphanFileReconciliationRunnerConfigurationTests` verifica a ativação do componente conforme o profile e a configuração do modo. Os testes de configuração não substituem a execução de um processo Java real.
 
 ### 3.2. Testes de integração
 
@@ -294,6 +322,12 @@ Os testes de integração verificam:
 A integração entre `moderation` e `catalog` é importante porque a resolução pode alterar dados pertencentes aos dois módulos na mesma transação.
 
 Esses cenários não poderiam ser reproduzidos integralmente apenas com mocks.
+
+#### Reconciliação
+
+`StorageOperationGuardIntegrationTests` utiliza PostgreSQL real e transações independentes para verificar a compatibilidade entre locks compartilhados e a exclusividade do lock de reconciliação.
+
+`OrphanFileReconciliationIntegrationTests` combina PostgreSQL, filesystem e serviços reais para verificar o inventário, a preservação de referências, a exclusão de órfãos e os dois sentidos de coordenação entre uploads e reconciliação. O modo destrutivo é exercitado exclusivamente sobre dados e arquivos de teste.
 
 ### 3.3. Testes de contratos HTTP
 
@@ -445,6 +479,7 @@ library
 reading
 media
 moderation
+reconciliation
 ```
 
 O objetivo é preservar o encapsulamento dos domínios.
@@ -452,6 +487,8 @@ O objetivo é preservar o encapsulamento dos domínios.
 A exclusão de obras utiliza `WorkDeletionGuard`, definido por `catalog` e implementado em `publication.internal`.
 
 A moderação utiliza APIs públicas de `catalog` para validar obras e modificar sua visibilidade.
+
+O módulo `reconciliation` declara dependências permitidas de `media`, `catalog` e `publication`. A reconciliação consulta referências pelas APIs públicas dos módulos, sem acessar diretamente seus repositories internos. A remoção do `spring-modulith-starter-jpa` de eventos, não utilizado pelo projeto, não elimina a verificação de modularidade nem o Spring Data JPA utilizado pelos domínios.
 
 As entidades e repositories internos não devem ser acessados livremente por outros módulos.
 
@@ -469,6 +506,7 @@ Para executar a suíte completa, o ambiente deve possuir:
 
 - JDK 25;
 - Docker e Docker Compose;
+- Bash para o script de testes locais;
 - PostgreSQL disponível;
 - Maven Wrapper do projeto.
 
@@ -492,32 +530,32 @@ docker compose ps
 
 Os testes de integração que utilizam o banco dependem de uma instância PostgreSQL acessível.
 
-O Spring Boot também pode gerenciar o ciclo de vida do Docker Compose conforme a configuração da aplicação.
+A integração automática com Docker Compose permanece disponível para a aplicação normal, mas está desabilitada nos testes. O PostgreSQL deve estar iniciado antes de executar o script local. A configuração de testes não deve utilizar o datasource de desenvolvimento.
 
 O Flyway valida e aplica as migrations necessárias durante a inicialização.
 
 ### 4.3. Executar a suíte completa
 
-Durante o desenvolvimento:
+Com o PostgreSQL iniciado, o procedimento local recomendado é:
 
 ```bash
-./mvnw clean test
+./scripts/test-backend.sh
 ```
 
-Antes de abrir um Pull Request:
+**Atenção:** o script exclui e recria integralmente `metopa_test`. Esse banco deve conter somente dados descartáveis. Não execute duas instâncias do script simultaneamente nem utilize o banco de testes em outra aplicação durante a execução.
 
-```bash
-./mvnw clean verify
-```
-
-O segundo comando executa as fases do Maven até `verify`, incluindo testes e empacotamento.
+O script verifica a disponibilidade do PostgreSQL e se `POSTGRES_DB` corresponde a `metopa`, obtém as credenciais do container, recria somente `metopa_test`, configura o datasource por variáveis de ambiente e executa `./mvnw clean verify`. O Flyway reconstrói o schema com as 18 migrations. A fase `clean` remove `target/`, incluindo os artefatos e os diretórios de armazenamento de testes anteriores.
 
 | Comando | Finalidade |
 |---------|------------|
-| `./mvnw test` | Executar os testes da fase `test` |
-| `./mvnw clean test` | Limpar o build anterior e executar os testes |
-| `./mvnw verify` | Executar as fases até `verify` |
-| `./mvnw clean verify` | Realizar a validação completa com build limpo |
+| `./scripts/test-backend.sh` | Recriar o banco de testes e executar `clean verify` |
+| `./scripts/test-backend.sh NomeDaClasse` | Recriar o banco de testes e executar `clean test` para uma classe |
+| `./mvnw test` | Executar os testes da fase `test`, com datasource de testes previamente configurado |
+| `./mvnw clean test` | Limpar o build anterior e executar os testes, sem recriar o banco |
+| `./mvnw verify` | Executar as fases até `verify`, sem recriar o banco |
+| `./mvnw clean verify` | Validar e empacotar com build limpo, sem recriar o banco |
+
+A execução direta da suíte ou de testes dependentes de PostgreSQL pelo Maven ou pela IDE exige configuração explícita das credenciais e da URL do banco de testes, conforme a seção 12. A execução direta não oferece a recriação automática do banco realizada pelo script.
 
 Os testes de integração atuais, incluindo testes com `@SpringBootTest`, são executados pelo Maven Surefire durante a fase `test`, conforme as convenções do projeto.
 
@@ -528,13 +566,15 @@ Executar `verify` não significa automaticamente que exista uma suíte separada 
 Última validação:
 
 ```text
-Tests run: 441, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 495, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
 ### 4.4. Executar uma classe específica
 
 Durante o desenvolvimento, é possível executar somente a classe relacionada à funcionalidade modificada.
+
+Testes unitários sem dependência do banco podem ser executados diretamente pelo Maven. Para testes de repositório ou integração, prefira o script de ambiente isolado.
 
 Exemplo:
 
@@ -553,13 +593,13 @@ Testes unitários:
 Integração de capas:
 
 ```bash
-./mvnw -Dtest=WorkCoverIntegrationTests test
+./scripts/test-backend.sh WorkCoverIntegrationTests
 ```
 
 Exclusão de obras:
 
 ```bash
-./mvnw -Dtest=WorkDeletionIntegrationTests test
+./scripts/test-backend.sh WorkDeletionIntegrationTests
 ```
 
 Visibilidade:
@@ -571,7 +611,7 @@ Visibilidade:
 Persistência da visibilidade:
 
 ```bash
-./mvnw -Dtest=WorkVisibilityRepositoryTests test
+./scripts/test-backend.sh WorkVisibilityRepositoryTests
 ```
 
 #### Publication
@@ -579,7 +619,7 @@ Persistência da visibilidade:
 Repository:
 
 ```bash
-./mvnw -Dtest=InstallmentRepositoryTests test
+./scripts/test-backend.sh InstallmentRepositoryTests
 ```
 
 Service:
@@ -597,7 +637,7 @@ Controller:
 Integração:
 
 ```bash
-./mvnw -Dtest=PublishedWorkDiscoveryIntegrationTests test
+./scripts/test-backend.sh PublishedWorkDiscoveryIntegrationTests
 ```
 
 #### Identity
@@ -611,13 +651,13 @@ Papéis e contas:
 Integração com Spring Security:
 
 ```bash
-./mvnw -Dtest=IdentityUserDetailsServiceTests test
+./scripts/test-backend.sh IdentityUserDetailsServiceTests
 ```
 
 Autorização HTTP:
 
 ```bash
-./mvnw -Dtest=WebSecurityAuthorizationTests test
+./scripts/test-backend.sh WebSecurityAuthorizationTests
 ```
 
 #### Moderation
@@ -637,7 +677,7 @@ Service:
 Registro de denúncias:
 
 ```bash
-./mvnw -Dtest=ModerationReportIntegrationTests test
+./scripts/test-backend.sh ModerationReportIntegrationTests
 ```
 
 Início de análise:
@@ -661,19 +701,40 @@ Testes HTTP administrativos:
 Resolução administrativa com integração:
 
 ```bash
-./mvnw -Dtest=AdminModerationResolveIntegrationTests test
+./scripts/test-backend.sh AdminModerationResolveIntegrationTests
 ```
 
 Rollback de resolução:
 
 ```bash
-./mvnw -Dtest=ModerationResolveTransactionIntegrationTests test
+./scripts/test-backend.sh ModerationResolveTransactionIntegrationTests
 ```
 
 Concorrência na análise:
 
 ```bash
-./mvnw -Dtest=ModerationStartReviewConcurrencyIntegrationTests test
+./scripts/test-backend.sh ModerationStartReviewConcurrencyIntegrationTests
+```
+
+#### Media e Reconciliation
+
+Filesystem e regras unitárias:
+
+```bash
+./mvnw -Dtest=LocalBinaryStorageTests,OrphanFileReconciliationServiceTests test
+```
+
+Runner e configuração:
+
+```bash
+./mvnw -Dtest=OrphanFileReconciliationRunnerTests,OrphanFileReconciliationRunnerConfigurationTests test
+```
+
+Locks e reconciliação em integração (execute separadamente):
+
+```bash
+./scripts/test-backend.sh StorageOperationGuardIntegrationTests
+./scripts/test-backend.sh OrphanFileReconciliationIntegrationTests
 ```
 
 #### Executar um método específico
@@ -684,26 +745,28 @@ O Maven Surefire permite selecionar um método pelo formato:
 -Dtest=NomeDaClasse#nomeDoMetodo
 ```
 
+O script local aceita apenas um nome de classe opcional, sem `#metodo`, curingas ou listas. Para selecionar um método de integração, configure o datasource de testes e as credenciais previamente, conforme a seção 12.4. Os comandos abaixo não recriam o banco; execute-os apenas sobre dados descartáveis de teste.
+
 Exemplos existentes:
 
 ```bash
-./mvnw -Dtest=WorkCoverIntegrationTests#shouldRemoveNewCoverWhenReplacementRollsBack test
+./mvnw '-Dtest=WorkCoverIntegrationTests#shouldRemoveNewCoverWhenReplacementRollsBack' test
 ```
 
 ```bash
-./mvnw -Dtest=WorkCoverIntegrationTests#shouldPreserveReplacementWhenCoverRemovalCommitsConcurrently test
+./mvnw '-Dtest=WorkCoverIntegrationTests#shouldPreserveReplacementWhenCoverRemovalCommitsConcurrently' test
 ```
 
 ```bash
-./mvnw -Dtest=WorkDeletionIntegrationTests#shouldDeleteEmptyWorkForOwner test
+./mvnw '-Dtest=WorkDeletionIntegrationTests#shouldDeleteEmptyWorkForOwner' test
 ```
 
 ```bash
-./mvnw -Dtest=WorkDeletionIntegrationTests#shouldPreventDeletingWorkWithInstallmentsAtDatabaseLevel test
+./mvnw '-Dtest=WorkDeletionIntegrationTests#shouldPreventDeletingWorkWithInstallmentsAtDatabaseLevel' test
 ```
 
 ```bash
-./mvnw -Dtest=PublishedWorkDiscoveryIntegrationTests#shouldFindPublishedWorksByPartialTitleIgnoringCase test
+./mvnw '-Dtest=PublishedWorkDiscoveryIntegrationTests#shouldFindPublishedWorksByPartialTitleIgnoringCase' test
 ```
 
 Para verificar outros métodos, utilize os nomes efetivamente declarados na classe correspondente.
@@ -731,6 +794,8 @@ Esses relatórios permitem identificar:
 
 Em caso de falha, a investigação deve começar pelo teste afetado e pelo comportamento esperado.
 
+Preserve os relatórios relevantes antes de repetir o script, pois `clean` remove `target/surefire-reports/`. Uma falha de inicialização do contexto deve ser investigada pela cadeia `Caused by`, não somente pelo resumo `Failed to load ApplicationContext`.
+
 ### 4.6. Integração contínua com GitHub Actions
 
 O backend possui um workflow de integração contínua.
@@ -756,11 +821,11 @@ Opções:
 | `-B` | Executar Maven em modo batch |
 | `-ntp` | Desabilitar o progresso de transferências |
 
-A CI utiliza um serviço PostgreSQL próprio.
+A CI utiliza um serviço PostgreSQL próprio com o banco `metopa_ci`. As variáveis `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME` e `SPRING_DATASOURCE_PASSWORD` configuram a conexão, substituindo a URL local de testes. `SPRING_DOCKER_COMPOSE_ENABLED=false` mantém a integração automática desabilitada.
 
-Não depende da instalação local do desenvolvedor.
+A CI não utiliza o script local nem depende da instalação do desenvolvedor. O serviço de banco é criado para a execução do job.
 
-A configuração dos testes impede a substituição automática por um banco embarcado.
+Os testes de repositório que utilizam PostgreSQL explicitam `@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)` quando necessário, evitando a substituição automática do datasource por um banco embarcado.
 
 O workflow está configurado para validar:
 
@@ -779,7 +844,7 @@ Desenvolvimento
 Testes específicos
     |
     v
-./mvnw clean verify
+./scripts/test-backend.sh
     |
     v
 Revisão de código e documentação
@@ -807,9 +872,44 @@ O Pull Request da moderação mínima foi integrado após a aprovação dos chec
 
 A execução posterior ao merge também foi aprovada.
 
+Esse resultado é histórico, referente à moderação mínima. O workflow permanece inalterado para a reconciliação, e sua aprovação deverá ser confirmada no Pull Request correspondente.
+
 O sucesso local não substitui a validação na CI.
 
 Da mesma forma, o sucesso da CI não elimina a necessidade de revisão da implementação.
+
+### 4.7. Validação operacional do CLI e do JAR
+
+Os testes do runner verificam a lógica de seleção dos modos, mas não comprovam por si só a inicialização e o encerramento de um processo Java. Por isso, a reconciliação foi também exercitada manualmente, em um diretório temporário contendo apenas arquivos sintéticos.
+
+O profile `reconciliation` inicia a aplicação sem servidor HTTP. O modo padrão é `dry-run`; `delete` exige seleção explícita. A execução via Maven utiliza `spring-boot:run` com o profile e os argumentos correspondentes. Consulte o [README](../README.md) para os comandos operacionais.
+
+**Resultados via Maven — 27/11/2026**
+
+| Cenário | Resultado observado | Código de saída |
+|---------|---------------------|-----------------|
+| `dry-run` com inventário vazio | 0 candidatos | `0` |
+| `dry-run` com capa e página órfãs | 2 candidatos; ambos preservados, assim como o arquivo não gerenciado | `0` |
+| `delete` explícito | 2 chaves processadas; arquivos órfãos removidos e arquivo não gerenciado preservado | `0` |
+| Nova execução `delete` | 0 chaves processadas | `0` |
+| Modo inválido | Erro de inicialização; arquivos preservados | `1` |
+| Modo omitido | `dry-run` padrão; 1 candidato preservado | `0` |
+
+Esses cenários utilizaram arquivos sintéticos em storage temporário, com o PostgreSQL de desenvolvimento disponível. O CLI não inseriu registros de teste nesse banco. Uma execução anterior havia apresentado erro de tabela `event_publication` inexistente durante o encerramento; após remover o starter JPA de eventos não utilizado, o erro deixou de ocorrer nas execuções verificadas.
+
+**Resultado via JAR — 28/11/2026**
+
+Após a aprovação dos 495 testes e o empacotamento, o artefato foi executado diretamente com `java -jar`, profile `reconciliation`, modo `dry-run`, datasource `metopa_test` e storage temporário sintético. O resultado foi:
+
+```text
+Dry-run completed. Candidates: 1
+```
+
+O log confirmou a validação das 18 migrations, a conexão com `metopa_test`, a ausência de inicialização do Tomcat e o encerramento do Hibernate e do HikariCP. O código de saída foi `0`, os dois arquivos permaneceram presentes e o container PostgreSQL continuou em execução.
+
+O modo `delete` foi validado via Maven e testes de integração, não diretamente pelo JAR. O modo `dry-run` não exclui arquivos, mas a inicialização da aplicação pode aplicar migrations pendentes.
+
+**Segurança operacional:** os cenários manuais utilizaram inventário sintético, sem dados reais de usuários. Em uma operação efetiva, o banco e o storage devem corresponder ao mesmo ambiente. Nunca execute `delete` sobre o storage real com um banco de testes ou outro banco incompatível. Revise o `dry-run` e mantenha backups apropriados. Não reutilize a lista de candidatos como autorização permanente para exclusão.
 
 ## 5. Estratégia de desenvolvimento
 
@@ -857,10 +957,10 @@ O refactor não deve alterar o comportamento validado.
 
 ### 5.4. Validação final
 
-Depois da implementação:
+Depois da implementação, com PostgreSQL disponível:
 
 ```bash
-./mvnw clean verify
+./scripts/test-backend.sh
 ```
 
 A validação completa ajuda a detectar regressões.
@@ -1292,6 +1392,18 @@ RESTORED
 
 A suíte completa após a implementação da moderação mínima confirmou 441 testes aprovados.
 
+### 5.14. Exemplo: reconciliação de arquivos órfãos
+
+A `feature/orphan-file-reconciliation` acrescentou testes de inventário, consultas de referências, exclusão segura, coordenação concorrente, falhas e execução operacional.
+
+A primeira regressão completa executou 495 testes, com 490 aprovados, zero falhas de assertion e cinco erros. `CatalogServiceTests` e `PublicationServiceTests` precisaram de mocks para a nova dependência `StorageOperationGuard`. A falha de `ReadingProgressRepositoryTests` ocorreu porque o Spring tentou substituir o datasource por um banco embarcado indisponível.
+
+Os testes de serviços foram atualizados para verificar a ordem de aquisição do lock e armazenamento. O teste de repositório recebeu `@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)`.
+
+A validação direcionada confirmou 19 testes de catálogo, 50 de publicação e um de persistência de leitura. A segunda regressão completa confirmou 495 testes aprovados, sem falhas, erros ou testes ignorados, e gerou o JAR executável.
+
+A execução de `OrphanFileReconciliationIntegrationTests` também evidenciou acúmulo de registros quando o banco era reutilizado. Com o script local, duas execuções consecutivas partiram de um schema vazio, aplicaram as 18 migrations e aprovaram os oito cenários, com as mesmas contagens finais de registros verificadas. Isso demonstra repetibilidade entre essas execuções, não isolamento individual de todos os testes.
+
 ## 6. Cobertura funcional
 
 Os testes estão distribuídos entre os domínios e responsabilidades da aplicação.
@@ -1366,6 +1478,8 @@ A visibilidade é uma propriedade da obra e não deve ser confundida com a publi
 
 Os testes de integração com PostgreSQL verificam a persistência das alterações.
 
+`WorkRepositoryTests` também verifica que o inventário relacional de capas inclui referências de obras públicas e restritas, sem incluir valores nulos.
+
 ### 6.3. Publication
 
 Os testes verificam:
@@ -1405,6 +1519,8 @@ Os testes verificam:
 A cobertura verifica que restringir uma obra não modifica os estados `PUBLISHED` de seus installments.
 
 O bloqueio ocorre na disponibilização pública do conteúdo.
+
+`PageRepositoryTests` verifica a consulta das chaves de armazenamento de páginas, inclusive de installments em draft. A coleta de referências para reconciliação não depende do estado de publicação.
 
 ### 6.4. Library
 
@@ -1453,6 +1569,10 @@ Os testes verificam:
 - exclusão;
 - exclusão idempotente de arquivos inexistentes;
 - proteção contra caminhos fora da raiz;
+- validação do formato canônico das chaves e dos namespaces;
+- inventário de arquivos gerenciados, ordenação e exclusão idempotente;
+- rejeição de links simbólicos e tipos incompatíveis nos caminhos;
+- coordenação por advisory locks transacionais;
 - integração com `BinaryStorage`;
 - remoção após commit;
 - preservação após rollback.
@@ -1540,6 +1660,17 @@ Os testes verificam:
 - auditoria `WORK_RESTORED`;
 - rejeição de restauração duplicada;
 - recuperação do acesso público.
+
+### 6.8. Reconciliation
+
+| Classe | Testes | Responsabilidade |
+|--------|--------|------------------|
+| `OrphanFileReconciliationServiceTests` | 8 | Seleção, falhas de inventário e referências, recuperação após exclusão parcial |
+| `OrphanFileReconciliationIntegrationTests` | 8 | Preservação, exclusão, idempotência e coordenação com uploads reais |
+| `OrphanFileReconciliationRunnerTests` | 7 | Modos, logs, entrada inválida e propagação de falhas |
+| `OrphanFileReconciliationRunnerConfigurationTests` | 4 | Profile e configuração do modo |
+
+Os testes de `LocalBinaryStorageTests` (26 cenários) e `StorageOperationGuardIntegrationTests` (3 cenários) complementam essa cobertura no módulo `media`. Os números das classes referem-se à validação local desta implementação, não a uma suíte adicional separada dos 495 testes.
 
 ## 7. Segurança
 
@@ -1942,6 +2073,16 @@ Uma obra restrita pode continuar possuindo conteúdo `PUBLISHED`.
 
 A descoberta pública utiliza a visibilidade persistida para determinar a disponibilidade.
 
+### 8.11. Referências de arquivos para reconciliação
+
+`WorkRepositoryTests.shouldFindReferencedCoverStorageKeysIncludingRestrictedWorks()` verifica que as referências de capas existentes são retornadas independentemente da visibilidade, sem incluir valores nulos.
+
+`PageRepositoryTests.shouldFindReferencedPageStorageKeys()` verifica a recuperação de referências de páginas persistidas, inclusive em draft.
+
+As consultas são utilizadas por `CatalogService.findReferencedCoverStorageKeys()` e `PublicationService.findReferencedPageStorageKeys()`. Os testes não pressupõem que o conjunto de referências contenha apenas registros criados pelo cenário, pois outros testes podem ter confirmado transações no mesmo banco.
+
+A reconciliação não exige novas migrations: a estrutura existente, até a V18, fornece as referências necessárias.
+
 ## 9. Testes de armazenamento binário
 
 Arquivos de páginas e capas são armazenados fora do PostgreSQL.
@@ -2005,7 +2146,25 @@ Eles não são automaticamente órfãos.
 
 A indisponibilidade pública é uma regra de autorização e visibilidade, não uma indicação de que o arquivo pode ser excluído.
 
-Essa distinção deverá ser preservada nos futuros testes de reconciliação.
+Essa distinção é verificada pelos testes de repositório e por `OrphanFileReconciliationIntegrationTests.shouldPreserveFilesBelongingToRestrictedWork()`.
+
+### 9.6. Inventário e segurança do filesystem
+
+`LocalBinaryStorageTests` possui 26 testes. A implementação reconhece chaves no formato `covers/<UUID>/<UUID>` ou `installments/<UUID>/<UUID>`, com UUIDs canônicos em minúsculas.
+
+Os cenários incluem:
+
+- inventário ordenado de arquivos regulares gerenciados;
+- inventário vazio quando a raiz não existe;
+- arquivos fora da estrutura gerenciada e UUIDs não canônicos ignorados;
+- links simbólicos ignorados durante inventário e rejeitados nos acessos diretos;
+- rejeição de raiz simbólica ou raiz que seja arquivo regular;
+- rejeição de caminhos absolutos, namespaces inválidos e chaves não canônicas;
+- rejeição de diretórios como arquivos de leitura ou exclusão;
+- rejeição de diretórios de proprietário substituídos por arquivos regulares;
+- exclusão repetida ou de arquivo inexistente sem erro.
+
+Os testes utilizam diretórios isolados e verificam efeitos reais. Eles não demonstram proteção absoluta contra alterações externas concorrentes entre validação e acesso ao filesystem (TOCTOU). A raiz e seus ancestrais devem permanecer sob controle confiável.
 
 ## 10. Testes de consistência transacional
 
@@ -2323,7 +2482,7 @@ Limitações conhecidas:
 - falhas durante exclusão física;
 - interrupção antes do registro de compensação;
 - resultados transacionais incertos;
-- ausência de reconciliação durável.
+- ausência de fila persistente, limpeza agendada e retentativas automáticas; a reconciliação atual é manual.
 
 Uma falha em `afterCommit()` pode deixar um arquivo presente após a alteração relacional confirmada.
 
@@ -2333,9 +2492,43 @@ A moderação não modifica arquivos físicos ao restringir ou restaurar obras.
 
 Sua consistência transacional é predominantemente relacional.
 
+### 10.13. Reconciliação de arquivos órfãos
+
+A reconciliação compara o inventário de chaves gerenciadas com o conjunto de referências persistidas de capas e páginas.
+
+`OrphanFileReconciliationServiceTests` verifica oito cenários:
+
+1. identificação apenas de arquivos sem referência, sem exclusão no inventário de candidatos;
+2. ausência de candidatos quando todos os arquivos são referenciados;
+3. todos os arquivos como candidatos quando não existem referências;
+4. inventário vazio;
+5. falha na consulta de capas sem excluir arquivos;
+6. falha na consulta de páginas sem excluir arquivos;
+7. falha no inventário sem excluir arquivos;
+8. recuperação em nova execução após falha de exclusão parcial.
+
+O último cenário simula a remoção do primeiro arquivo e a falha no segundo. A execução é interrompida, a transação é revertida e o terceiro arquivo não é processado. Na nova execução, o inventário é recalculado e os arquivos restantes são processados. O rollback não restaura o primeiro arquivo já excluído.
+
+`OrphanFileReconciliationIntegrationTests` verifica oito cenários com PostgreSQL e filesystem reais:
+
+| Cenário | Comportamento verificado |
+|---------|--------------------------|
+| `shouldIdentifyOrphanFileWithoutDeletingStoredContent` | Identifica candidato sem excluir o conteúdo |
+| `shouldTemporarilyIdentifyUncommittedCoverAsCandidate` | Admite falso positivo temporário no `dry-run` durante upload aberto |
+| `shouldBlockCoverUploadWhileReconciliationHoldsExclusiveLock` | Impede gravação de nova capa enquanto a reconciliação mantém o lock |
+| `shouldBlockPageUploadWhileReconciliationHoldsExclusiveLock` | Impede gravação de nova página enquanto a reconciliação mantém o lock |
+| `shouldDeleteOnlyOrphanFilesAndPreserveReferencedContent` | Remove apenas órfãos, preserva conteúdo referenciado e valida repetição idempotente |
+| `shouldPreserveConcurrentCoverUploadDuringReconciliation` | Aguarda upload e preserva referência confirmada, removendo órfão real |
+| `shouldPreserveFilesBelongingToRestrictedWork` | Preserva arquivos referenciados de obra restrita |
+| `shouldRejectReconciliationInsideExistingTransaction` | Rejeita execução destrutiva dentro de uma transação preexistente |
+
+O modo `delete` abre uma transação com isolamento `READ_COMMITTED`, adquire o advisory lock exclusivo e recalcula os candidatos. Não reutiliza a lista produzida por uma simulação anterior.
+
+A contagem `Processed` indica chaves processadas com sucesso, não necessariamente arquivos fisicamente removidos, pois a ausência de um arquivo durante a exclusão é tratada de forma idempotente.
+
 ## 11. Testes de concorrência
 
-O Metopa utiliza bloqueios pessimistas para coordenar operações sobre o mesmo installment, obra ou denúncia.
+O Metopa utiliza bloqueios pessimistas para coordenar operações sobre o mesmo installment, obra ou denúncia. Também utiliza PostgreSQL advisory locks transacionais para coordenar uploads e reconciliação de arquivos órfãos.
 
 A implementação utiliza `PESSIMISTIC_WRITE`.
 
@@ -2502,6 +2695,20 @@ As verificações do estado final complementam as observações temporais.
 
 Novos testes devem ser adicionados quando surgirem riscos concretos.
 
+### 11.11. Advisory locks e reconciliação
+
+`StorageOperationGuardIntegrationTests` possui três cenários com transações reais:
+
+- `shouldWaitForActiveUploadBeforeAcquiringReconciliationLock()`;
+- `shouldBlockUploadWhileReconciliationHoldsExclusiveLock()`;
+- `shouldAllowConcurrentUploadsToHoldSharedLocks()`.
+
+Uploads adquirem `pg_advisory_xact_lock_shared` antes da criação física do arquivo. A reconciliação destrutiva adquire `pg_advisory_xact_lock` para a mesma chave de coordenação. O PostgreSQL libera os locks transacionais ao concluir a transação.
+
+Os testes de integração da reconciliação exercitam também a espera por upload ainda não confirmado e a proteção contra criação física de novas capas e páginas durante a manutenção exclusiva. O isolamento `READ_COMMITTED` permite consultar as referências confirmadas após adquirir o lock.
+
+As verificações temporais e os latches devem ser interpretados considerando o escalonamento das threads. Os testes não demonstram proteção contra escritores externos que não respeitam o protocolo, perda de conexão durante a operação ou todas as condições possíveis de corrida.
+
 ## 12. Isolamento dos testes
 
 Os testes devem evitar dependência de dados deixados por execuções anteriores.
@@ -2540,7 +2747,7 @@ Nos testes de paginação, timestamps são ajustados explicitamente para estabel
 
 Os testes de listagem geral também consideram a quantidade anterior de obras publicadas.
 
-Entretanto, não existe garantia de isolamento completo por banco descartável em todos os cenários.
+A recriação de `metopa_test` pelo script elimina dados residuais de execuções anteriores. Dentro de uma mesma execução, testes de integração podem confirmar transações; por isso, os cenários continuam preparando dados próprios e não pressupõem um banco vazio antes de cada método.
 
 ### 12.2. Isolamento da moderação
 
@@ -2555,6 +2762,64 @@ Testes de autenticação administrativa precisam preparar contas e papéis de ac
 As verificações de auditoria devem considerar apenas os registros relacionados ao cenário.
 
 Testes de restauração não devem depender de restrições criadas em execuções anteriores.
+
+### 12.3. Banco e filesystem de testes
+
+| Recurso | Desenvolvimento local | Testes locais | CI |
+|---------|----------------------|---------------|----|
+| Banco | `metopa` | `metopa_test` | `metopa_ci` |
+| Storage padrão | `storage/` | `target/test-storage/` | `target/test-storage/` |
+| Ciclo de vida | Persistente | Recriado pelo script antes da execução | Temporário por job |
+
+Os bancos locais compartilham a mesma instância PostgreSQL e podem utilizar o mesmo usuário do container. A separação é lógica e não constitui isolamento de permissões ou de infraestrutura.
+
+A configuração em `src/test/resources/application.properties` é:
+
+```properties
+spring.docker.compose.enabled=false
+
+spring.datasource.url=jdbc:postgresql://localhost:5432/metopa_test
+
+spring.datasource.hikari.maximum-pool-size=2
+spring.datasource.hikari.minimum-idle=0
+
+metopa.storage.root=target/test-storage
+```
+
+As credenciais são fornecidas pelo ambiente, sem armazenamento no código-fonte. As classes de integração podem sobrescrever a raiz padrão. A reconciliação utiliza `target/test-orphan-reconciliation-storage`, com limpeza do diretório antes de cada cenário da classe correspondente. Os dados relacionais confirmados por esses cenários podem permanecer até a próxima recriação do banco.
+
+O script `scripts/test-backend.sh` recria somente `metopa_test`, sem remover `metopa` ou o volume Docker. Ele não deve ser executado simultaneamente com outra instância do script nem com consumidores do banco de testes. A recriação pode falhar se houver conexões ativas. Não é utilizado `dropdb --force`.
+
+A primeira execução de uma classe sobre o banco recriado deve aplicar as migrations V1–V18. A fase `clean` remove os diretórios de storage sob `target/`. Diretórios temporários fora de `target/` possuem ciclo de vida próprio.
+
+### 12.4. Execução direta pelo Maven ou IDE
+
+O script é a opção recomendada para a suíte completa e para classes de integração. Quando for necessário selecionar um método específico pelo Maven, utilize explicitamente o datasource de testes. Exemplo para Bash, a partir da raiz do projeto, com PostgreSQL ativo e `metopa_test` já criado:
+
+```bash
+(
+    set -e
+
+    DB_USER=$(docker compose exec -T postgres sh -ec 'printf "%s" "$POSTGRES_USER"')
+    DB_PASSWORD=$(docker compose exec -T postgres sh -ec 'printf "%s" "$POSTGRES_PASSWORD"')
+
+    test -n "$DB_USER"
+    test -n "$DB_PASSWORD"
+
+    export SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/metopa_test
+    export SPRING_DATASOURCE_USERNAME="$DB_USER"
+    export SPRING_DATASOURCE_PASSWORD="$DB_PASSWORD"
+    export SPRING_DOCKER_COMPOSE_ENABLED=false
+
+    ./mvnw '-Dtest=WorkCoverIntegrationTests#shouldRemoveNewCoverWhenReplacementRollsBack' test
+)
+```
+
+Esse comando não recria o banco. Utilize apenas dados descartáveis e considere a existência de registros deixados por testes anteriores. O subshell limita as variáveis exportadas ao processo de execução. Não imprima as credenciais nem as inclua em arquivos versionados.
+
+Na IDE, configure as mesmas variáveis para a execução de testes dependentes de PostgreSQL. Não aponte a configuração de testes para `metopa`. Testes puramente unitários podem ser executados sem datasource.
+
+O GitHub Actions configura seu próprio banco `metopa_ci` por variáveis de ambiente e não executa o script local.
 
 ### Recomendações
 
@@ -2763,6 +3028,26 @@ O log do GitHub Actions deve indicar a etapa afetada.
 
 Quando necessário, execute a classe individualmente antes da suíte completa.
 
+### 13.10. Falhas na reconciliação e no ambiente de testes
+
+Na investigação de uma falha da reconciliação, verificar:
+
+- correspondência entre banco de dados e raiz de armazenamento;
+- formato canônico das chaves e arquivos não gerenciados;
+- referências de capas e páginas, independentemente de publicação ou visibilidade;
+- aquisição do advisory lock antes do armazenamento e da reconciliação destrutiva;
+- isolamento `READ_COMMITTED` e ausência de transação preexistente no modo `delete`;
+- falhas de inventário ou consulta antes de excluir arquivos;
+- interrupção do processamento após falha de exclusão e recálculo em nova execução.
+
+Não execute o modo `delete` sobre arquivos reais para investigar uma falha de testes.
+
+Na primeira regressão, quatro `NullPointerException` decorreram de `StorageOperationGuard` ausente nos mocks de `CatalogServiceTests` e `PublicationServiceTests`. O teste de leitura falhou com `Failed to replace DataSource with an embedded database for tests`. A correção utilizou `@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)` em `ReadingProgressRepositoryTests`. A validação direcionada e a regressão completa foram aprovadas depois das correções.
+
+Se o script falhar, preserve os relatórios antes de executar novamente e verifique a disponibilidade do container, a configuração de `POSTGRES_DB`, as credenciais, a existência de conexões ativas em `metopa_test` e o código de saída. Não utilize o banco de desenvolvimento como alternativa.
+
+Os avisos de carregamento dinâmico do agente Mockito/Byte Buddy no Java 25 não impediram a execução validada. A configuração explícita do agente poderá ser avaliada em manutenção separada; os avisos não foram simplesmente suprimidos.
+
 ## 14. Critérios de conclusão de uma alteração
 
 Antes de concluir uma feature ou correção no backend, recomenda-se verificar:
@@ -2782,7 +3067,9 @@ Antes de concluir uma feature ou correção no backend, recomenda-se verificar:
 - [ ] Auditoria verificada quando aplicável.
 - [ ] Visibilidade pública validada.
 - [ ] Limites modulares preservados.
-- [ ] Suíte completa executada com `./mvnw clean verify`.
+- [ ] Suíte completa executada localmente com `./scripts/test-backend.sh` (`clean verify`).
+- [ ] Armazenamento de testes isolado e reconciliação validada quando aplicável.
+- [ ] Execução operacional do CLI e código de saída verificados quando aplicável.
 - [ ] Documentação atualizada.
 - [ ] `git diff --check` sem problemas.
 - [ ] Pull Request preparada.
@@ -2803,36 +3090,23 @@ Novas funcionalidades podem exigir:
 - cenários de segurança;
 - integridade referencial;
 - falhas de armazenamento;
-- reconciliação de arquivos;
+- cenários adicionais de falha e reconciliação de arquivos;
 - testes de modularidade;
 - desempenho de consultas;
 - planos de execução PostgreSQL;
 - estratégias de indexação;
-- maior isolamento de banco;
+- maior isolamento de banco por cenário ou classe;
 - novas verificações na CI.
 
-### Próxima etapa: reconciliação de arquivos órfãos
+### Reconciliação de arquivos órfãos — implementada
 
-A próxima funcionalidade planejada é a reconciliação de arquivos órfãos.
+A reconciliação integra a suíte atual e possui testes de armazenamento, referências, serviços, concorrência, integração e configuração do CLI. A validação local completa de 28/11/2026 confirmou 495 testes aprovados.
 
-A estratégia de testes deverá considerar:
+A implementação é manual e não oferece fila persistente, agendamento ou recuperação de arquivos ausentes. O modo `dry-run` pode apresentar candidatos temporários; o modo `delete` recalcula as referências e o inventário sob o lock exclusivo. Arquivos de obras restritas e installments em draft continuam protegidos quando possuem referências válidas.
 
-- arquivos com referências válidas;
-- arquivos sem referências;
-- capas e páginas;
-- arquivos pertencentes a obras `RESTRICTED`;
-- arquivos criados durante transações ainda abertas;
-- uploads em andamento;
-- falhas de exclusão;
-- repetição segura da limpeza;
-- preservação de arquivos válidos;
-- integridade entre PostgreSQL e filesystem.
+A cobertura existente não comprova ausência de todas as condições de corrida, falhas de infraestrutura, manipulações externas de arquivos ou inconsistências legadas. Os testes não substituem backups e verificação do ambiente antes de operações destrutivas.
 
-Um arquivo pertencente a uma obra restrita continua válido quando possui referência persistida.
-
-A reconciliação não deve confundir indisponibilidade pública com ausência de referência.
-
-A implementação ainda precisa ser definida e não faz parte da suíte atual.
+A conclusão funcional planejada para o backend MVP foi validada localmente. A integração à `main` e o CI da reconciliação permanecem pendentes. O próximo foco funcional previsto é a interface do MVP, sem impedir correções ou melhorias técnicas posteriores.
 
 ### Evoluções futuras
 

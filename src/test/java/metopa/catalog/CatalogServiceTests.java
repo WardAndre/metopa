@@ -3,8 +3,10 @@ package metopa.catalog;
 import metopa.catalog.internal.Work;
 import metopa.catalog.internal.WorkRepository;
 import metopa.media.BinaryStorage;
+import metopa.media.StorageOperationGuard;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -19,6 +21,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -32,11 +35,14 @@ class CatalogServiceTests {
     @Mock
     private BinaryStorage binaryStorage;
 
-    @InjectMocks
-    private CatalogService catalogService;
-
     @Mock
     private WorkDeletionGuard workDeletionGuard;
+
+    @Mock
+    private StorageOperationGuard storageOperationGuard;
+
+    @InjectMocks
+    private CatalogService catalogService;
 
     @Test
     void shouldCreateWork() {
@@ -98,19 +104,14 @@ class CatalogServiceTests {
         );
 
         work.setGenres(
-                Set.of(
-                        Genre.SCI_FI,
-                        Genre.ADVENTURE
-                )
+                Set.of(Genre.SCI_FI, Genre.ADVENTURE)
         );
 
         when(repository.findById(work.getId()))
                 .thenReturn(Optional.of(work));
 
         WorkSummary summary =
-                catalogService.findWorkSummary(
-                        work.getId()
-                );
+                catalogService.findWorkSummary(work.getId());
 
         assertThat(summary.id())
                 .isEqualTo(work.getId());
@@ -119,9 +120,7 @@ class CatalogServiceTests {
                 .isEqualTo("Metopa Origins");
 
         assertThat(summary.type())
-                .isEqualTo(
-                        WorkType.GRAPHIC_NOVEL
-                );
+                .isEqualTo(WorkType.GRAPHIC_NOVEL);
 
         assertThat(summary.genres())
                 .containsExactlyInAnyOrder(
@@ -143,11 +142,7 @@ class CatalogServiceTests {
                 PresentationMode.SINGLE_PAGE
         );
 
-        firstWork.setGenres(
-                Set.of(
-                        Genre.ACTION
-                )
-        );
+        firstWork.setGenres(Set.of(Genre.ACTION));
 
         Work secondWork = new Work(
                 ownerId,
@@ -159,30 +154,16 @@ class CatalogServiceTests {
         );
 
         secondWork.setGenres(
-                Set.of(
-                        Genre.SCI_FI,
-                        Genre.ADVENTURE
-                )
+                Set.of(Genre.SCI_FI, Genre.ADVENTURE)
         );
 
-        when(
-                repository.findByOwnerIdOrderByUpdatedAtDesc(
-                        ownerId
-                )
-        ).thenReturn(
-                List.of(
-                        secondWork,
-                        firstWork
-                )
-        );
+        when(repository.findByOwnerIdOrderByUpdatedAtDesc(ownerId))
+                .thenReturn(List.of(secondWork, firstWork));
 
         List<WorkSummary> works =
-                catalogService.findWorksByOwner(
-                        ownerId
-                );
+                catalogService.findWorksByOwner(ownerId);
 
-        assertThat(works)
-                .hasSize(2);
+        assertThat(works).hasSize(2);
 
         assertThat(works.get(0).id())
                 .isEqualTo(secondWork.getId());
@@ -191,9 +172,7 @@ class CatalogServiceTests {
                 .isEqualTo("Second Work");
 
         assertThat(works.get(0).type())
-                .isEqualTo(
-                        WorkType.GRAPHIC_NOVEL
-                );
+                .isEqualTo(WorkType.GRAPHIC_NOVEL);
 
         assertThat(works.get(0).genres())
                 .containsExactlyInAnyOrder(
@@ -208,19 +187,13 @@ class CatalogServiceTests {
                 .isEqualTo("First Work");
 
         assertThat(works.get(1).type())
-                .isEqualTo(
-                        WorkType.COMIC
-                );
+                .isEqualTo(WorkType.COMIC);
 
         assertThat(works.get(1).genres())
-                .containsExactly(
-                        Genre.ACTION
-                );
+                .containsExactly(Genre.ACTION);
 
         verify(repository)
-                .findByOwnerIdOrderByUpdatedAtDesc(
-                        ownerId
-                );
+                .findByOwnerIdOrderByUpdatedAtDesc(ownerId);
     }
 
     @Test
@@ -237,19 +210,14 @@ class CatalogServiceTests {
         );
 
         work.setGenres(
-                Set.of(
-                        Genre.SCI_FI,
-                        Genre.ADVENTURE
-                )
+                Set.of(Genre.SCI_FI, Genre.ADVENTURE)
         );
 
         when(repository.findById(work.getId()))
                 .thenReturn(Optional.of(work));
 
         WorkDetails details =
-                catalogService.findWorkDetails(
-                        work.getId()
-                );
+                catalogService.findWorkDetails(work.getId());
 
         assertThat(details.id())
                 .isEqualTo(work.getId());
@@ -258,24 +226,16 @@ class CatalogServiceTests {
                 .isEqualTo("Metopa Origins");
 
         assertThat(details.description())
-                .isEqualTo(
-                        "A science fiction graphic novel."
-                );
+                .isEqualTo("A science fiction graphic novel.");
 
         assertThat(details.type())
-                .isEqualTo(
-                        WorkType.GRAPHIC_NOVEL
-                );
+                .isEqualTo(WorkType.GRAPHIC_NOVEL);
 
         assertThat(details.readingDirection())
-                .isEqualTo(
-                        ReadingDirection.LEFT_TO_RIGHT
-                );
+                .isEqualTo(ReadingDirection.LEFT_TO_RIGHT);
 
         assertThat(details.presentationMode())
-                .isEqualTo(
-                        PresentationMode.SINGLE_PAGE
-                );
+                .isEqualTo(PresentationMode.SINGLE_PAGE);
 
         assertThat(details.genres())
                 .containsExactlyInAnyOrder(
@@ -288,34 +248,28 @@ class CatalogServiceTests {
     void shouldSetCoverForWorkOwner() {
         UUID userId = UUID.randomUUID();
 
-        Work work =
-                new Work(
-                        userId,
-                        "Covered Work",
-                        null,
-                        WorkType.COMIC,
-                        ReadingDirection.LEFT_TO_RIGHT,
-                        PresentationMode.SINGLE_PAGE
-                );
+        Work work = new Work(
+                userId,
+                "Covered Work",
+                null,
+                WorkType.COMIC,
+                ReadingDirection.LEFT_TO_RIGHT,
+                PresentationMode.SINGLE_PAGE
+        );
 
-        byte[] content =
-                "cover-content".getBytes();
+        byte[] content = "cover-content".getBytes();
 
         String storageKey =
-                "covers/"
-                        + work.getId()
-                        + "/cover-file";
+                "covers/" + work.getId() + "/cover-file";
 
         when(repository.findByIdForUpdate(work.getId()))
                 .thenReturn(Optional.of(work));
 
-        when(
-                binaryStorage.store(
-                        "covers",
-                        work.getId(),
-                        content
-                )
-        ).thenReturn(storageKey);
+        when(binaryStorage.store(
+                "covers",
+                work.getId(),
+                content
+        )).thenReturn(storageKey);
 
         simulateTransactionCompletion(
                 () -> catalogService.setCover(
@@ -336,12 +290,14 @@ class CatalogServiceTests {
         verify(repository)
                 .findByIdForUpdate(work.getId());
 
-        verify(binaryStorage)
-                .store(
-                        "covers",
-                        work.getId(),
-                        content
-                );
+        InOrder uploadOrder =
+                inOrder(storageOperationGuard, binaryStorage);
+
+        uploadOrder.verify(storageOperationGuard)
+                .lockForUpload();
+
+        uploadOrder.verify(binaryStorage)
+                .store("covers", work.getId(), content);
 
         verify(binaryStorage, never())
                 .delete(any(String.class));
@@ -366,24 +322,18 @@ class CatalogServiceTests {
         String newStorageKey =
                 "covers/" + work.getId() + "/replacement";
 
-        work.setCover(
-                originalStorageKey,
-                "image/webp"
-        );
+        work.setCover(originalStorageKey, "image/webp");
 
-        byte[] content =
-                "replacement-cover".getBytes();
+        byte[] content = "replacement-cover".getBytes();
 
         when(repository.findByIdForUpdate(work.getId()))
                 .thenReturn(Optional.of(work));
 
-        when(
-                binaryStorage.store(
-                        "covers",
-                        work.getId(),
-                        content
-                )
-        ).thenReturn(newStorageKey);
+        when(binaryStorage.store(
+                "covers",
+                work.getId(),
+                content
+        )).thenReturn(newStorageKey);
 
         simulateTransactionCompletion(
                 () -> catalogService.setCover(
@@ -398,7 +348,16 @@ class CatalogServiceTests {
         verify(repository)
                 .findByIdForUpdate(work.getId());
 
-        verify(binaryStorage)
+        InOrder uploadOrder =
+                inOrder(storageOperationGuard, binaryStorage);
+
+        uploadOrder.verify(storageOperationGuard)
+                .lockForUpload();
+
+        uploadOrder.verify(binaryStorage)
+                .store("covers", work.getId(), content);
+
+        uploadOrder.verify(binaryStorage)
                 .delete(newStorageKey);
 
         verify(binaryStorage, never())
@@ -410,18 +369,16 @@ class CatalogServiceTests {
         UUID ownerId = UUID.randomUUID();
         UUID anotherUserId = UUID.randomUUID();
 
-        Work work =
-                new Work(
-                        ownerId,
-                        "Covered Work",
-                        null,
-                        WorkType.COMIC,
-                        ReadingDirection.LEFT_TO_RIGHT,
-                        PresentationMode.SINGLE_PAGE
-                );
+        Work work = new Work(
+                ownerId,
+                "Covered Work",
+                null,
+                WorkType.COMIC,
+                ReadingDirection.LEFT_TO_RIGHT,
+                PresentationMode.SINGLE_PAGE
+        );
 
-        byte[] content =
-                "cover-content".getBytes();
+        byte[] content = "cover-content".getBytes();
 
         when(repository.findByIdForUpdate(work.getId()))
                 .thenReturn(Optional.of(work));
@@ -433,55 +390,43 @@ class CatalogServiceTests {
                         "image/webp",
                         content
                 )
-        ).isInstanceOf(
-                WorkAccessDeniedException.class
-        );
+        ).isInstanceOf(WorkAccessDeniedException.class);
 
         verify(repository)
                 .findByIdForUpdate(work.getId());
 
-        verify(
-                binaryStorage,
-                never()
-        ).store(
+        verify(storageOperationGuard, never())
+                .lockForUpload();
+
+        verify(binaryStorage, never()).store(
                 any(String.class),
                 any(UUID.class),
                 any(byte[].class)
         );
 
-        assertThat(work.getCoverStorageKey())
-                .isNull();
-
-        assertThat(work.getCoverContentType())
-                .isNull();
+        assertThat(work.getCoverStorageKey()).isNull();
+        assertThat(work.getCoverContentType()).isNull();
     }
 
     @Test
     void shouldReadWorkCover() {
         UUID ownerId = UUID.randomUUID();
 
-        Work work =
-                new Work(
-                        ownerId,
-                        "Covered Work",
-                        null,
-                        WorkType.COMIC,
-                        ReadingDirection.LEFT_TO_RIGHT,
-                        PresentationMode.SINGLE_PAGE
-                );
-
-        String storageKey =
-                "covers/"
-                        + work.getId()
-                        + "/cover-file";
-
-        work.setCover(
-                storageKey,
-                "image/webp"
+        Work work = new Work(
+                ownerId,
+                "Covered Work",
+                null,
+                WorkType.COMIC,
+                ReadingDirection.LEFT_TO_RIGHT,
+                PresentationMode.SINGLE_PAGE
         );
 
-        byte[] content =
-                "cover-content".getBytes();
+        String storageKey =
+                "covers/" + work.getId() + "/cover-file";
+
+        work.setCover(storageKey, "image/webp");
+
+        byte[] content = "cover-content".getBytes();
 
         when(repository.findById(work.getId()))
                 .thenReturn(Optional.of(work));
@@ -490,9 +435,7 @@ class CatalogServiceTests {
                 .thenReturn(content);
 
         WorkCoverContent result =
-                catalogService.findWorkCover(
-                        work.getId()
-                );
+                catalogService.findWorkCover(work.getId());
 
         assertThat(result.contentType())
                 .isEqualTo("image/webp");
@@ -500,42 +443,32 @@ class CatalogServiceTests {
         assertThat(result.content())
                 .isEqualTo(content);
 
-        verify(repository)
-                .findById(work.getId());
-
-        verify(binaryStorage)
-                .read(storageKey);
+        verify(repository).findById(work.getId());
+        verify(binaryStorage).read(storageKey);
     }
 
     @Test
     void shouldRejectWorkWithoutCover() {
         UUID ownerId = UUID.randomUUID();
 
-        Work work =
-                new Work(
-                        ownerId,
-                        "Work Without Cover",
-                        null,
-                        WorkType.COMIC,
-                        ReadingDirection.LEFT_TO_RIGHT,
-                        PresentationMode.SINGLE_PAGE
-                );
+        Work work = new Work(
+                ownerId,
+                "Work Without Cover",
+                null,
+                WorkType.COMIC,
+                ReadingDirection.LEFT_TO_RIGHT,
+                PresentationMode.SINGLE_PAGE
+        );
 
         when(repository.findById(work.getId()))
                 .thenReturn(Optional.of(work));
 
         assertThatThrownBy(() ->
-                catalogService.findWorkCover(
-                        work.getId()
-                )
-        ).isInstanceOf(
-                WorkCoverNotFoundException.class
-        );
+                catalogService.findWorkCover(work.getId())
+        ).isInstanceOf(WorkCoverNotFoundException.class);
 
-        verify(
-                binaryStorage,
-                never()
-        ).read(any(String.class));
+        verify(binaryStorage, never())
+                .read(any(String.class));
     }
 
     @Test
@@ -552,10 +485,7 @@ class CatalogServiceTests {
         );
 
         work.setGenres(
-                Set.of(
-                        Genre.DRAMA,
-                        Genre.ROMANCE
-                )
+                Set.of(Genre.DRAMA, Genre.ROMANCE)
         );
 
         when(repository.findByIdForUpdate(work.getId()))
@@ -568,10 +498,7 @@ class CatalogServiceTests {
                         WorkType.MANGA,
                         ReadingDirection.RIGHT_TO_LEFT,
                         PresentationMode.DOUBLE_PAGE,
-                        Set.of(
-                                Genre.SCI_FI,
-                                Genre.ADVENTURE
-                        )
+                        Set.of(Genre.SCI_FI, Genre.ADVENTURE)
                 );
 
         catalogService.updateWork(
@@ -593,14 +520,10 @@ class CatalogServiceTests {
                 .isEqualTo(WorkType.MANGA);
 
         assertThat(work.getReadingDirection())
-                .isEqualTo(
-                        ReadingDirection.RIGHT_TO_LEFT
-                );
+                .isEqualTo(ReadingDirection.RIGHT_TO_LEFT);
 
         assertThat(work.getPresentationMode())
-                .isEqualTo(
-                        PresentationMode.DOUBLE_PAGE
-                );
+                .isEqualTo(PresentationMode.DOUBLE_PAGE);
 
         assertThat(work.getGenres())
                 .containsExactlyInAnyOrder(
@@ -623,11 +546,7 @@ class CatalogServiceTests {
                 PresentationMode.SINGLE_PAGE
         );
 
-        work.setGenres(
-                Set.of(
-                        Genre.DRAMA
-                )
-        );
+        work.setGenres(Set.of(Genre.DRAMA));
 
         when(repository.findByIdForUpdate(work.getId()))
                 .thenReturn(Optional.of(work));
@@ -639,9 +558,7 @@ class CatalogServiceTests {
                         WorkType.MANGA,
                         ReadingDirection.RIGHT_TO_LEFT,
                         PresentationMode.DOUBLE_PAGE,
-                        Set.of(
-                                Genre.SCI_FI
-                        )
+                        Set.of(Genre.SCI_FI)
                 );
 
         assertThatThrownBy(() ->
@@ -650,9 +567,7 @@ class CatalogServiceTests {
                         work.getId(),
                         command
                 )
-        ).isInstanceOf(
-                WorkAccessDeniedException.class
-        );
+        ).isInstanceOf(WorkAccessDeniedException.class);
 
         verify(repository)
                 .findByIdForUpdate(work.getId());
@@ -667,19 +582,13 @@ class CatalogServiceTests {
                 .isEqualTo(WorkType.COMIC);
 
         assertThat(work.getReadingDirection())
-                .isEqualTo(
-                        ReadingDirection.LEFT_TO_RIGHT
-                );
+                .isEqualTo(ReadingDirection.LEFT_TO_RIGHT);
 
         assertThat(work.getPresentationMode())
-                .isEqualTo(
-                        PresentationMode.SINGLE_PAGE
-                );
+                .isEqualTo(PresentationMode.SINGLE_PAGE);
 
         assertThat(work.getGenres())
-                .containsExactly(
-                        Genre.DRAMA
-                );
+                .containsExactly(Genre.DRAMA);
     }
 
     @Test
@@ -696,10 +605,7 @@ class CatalogServiceTests {
         );
 
         work.setGenres(
-                Set.of(
-                        Genre.SCI_FI,
-                        Genre.ADVENTURE
-                )
+                Set.of(Genre.SCI_FI, Genre.ADVENTURE)
         );
 
         work.setCover(
@@ -723,24 +629,16 @@ class CatalogServiceTests {
                 .isEqualTo("Metopa Origins");
 
         assertThat(details.description())
-                .isEqualTo(
-                        "A science fiction graphic novel."
-                );
+                .isEqualTo("A science fiction graphic novel.");
 
         assertThat(details.type())
-                .isEqualTo(
-                        WorkType.GRAPHIC_NOVEL
-                );
+                .isEqualTo(WorkType.GRAPHIC_NOVEL);
 
         assertThat(details.readingDirection())
-                .isEqualTo(
-                        ReadingDirection.LEFT_TO_RIGHT
-                );
+                .isEqualTo(ReadingDirection.LEFT_TO_RIGHT);
 
         assertThat(details.presentationMode())
-                .isEqualTo(
-                        PresentationMode.SINGLE_PAGE
-                );
+                .isEqualTo(PresentationMode.SINGLE_PAGE);
 
         assertThat(details.genres())
                 .containsExactlyInAnyOrder(
@@ -748,11 +646,9 @@ class CatalogServiceTests {
                         Genre.ADVENTURE
                 );
 
-        assertThat(details.hasCover())
-                .isTrue();
+        assertThat(details.hasCover()).isTrue();
 
-        verify(repository)
-                .findById(work.getId());
+        verify(repository).findById(work.getId());
     }
 
     @Test
@@ -777,40 +673,30 @@ class CatalogServiceTests {
                         anotherUserId,
                         work.getId()
                 )
-        ).isInstanceOf(
-                WorkAccessDeniedException.class
-        );
+        ).isInstanceOf(WorkAccessDeniedException.class);
 
-        verify(repository)
-                .findById(work.getId());
+        verify(repository).findById(work.getId());
     }
 
     @Test
     void shouldReadCreatorWorkCoverForOwner() {
         UUID ownerId = UUID.randomUUID();
 
-        Work work =
-                new Work(
-                        ownerId,
-                        "Draft Work",
-                        null,
-                        WorkType.COMIC,
-                        ReadingDirection.LEFT_TO_RIGHT,
-                        PresentationMode.SINGLE_PAGE
-                );
-
-        String storageKey =
-                "covers/"
-                        + work.getId()
-                        + "/cover-file";
-
-        work.setCover(
-                storageKey,
-                "image/webp"
+        Work work = new Work(
+                ownerId,
+                "Draft Work",
+                null,
+                WorkType.COMIC,
+                ReadingDirection.LEFT_TO_RIGHT,
+                PresentationMode.SINGLE_PAGE
         );
 
-        byte[] content =
-                "creator-cover-content".getBytes();
+        String storageKey =
+                "covers/" + work.getId() + "/cover-file";
+
+        work.setCover(storageKey, "image/webp");
+
+        byte[] content = "creator-cover-content".getBytes();
 
         when(repository.findById(work.getId()))
                 .thenReturn(Optional.of(work));
@@ -830,11 +716,8 @@ class CatalogServiceTests {
         assertThat(result.content())
                 .isEqualTo(content);
 
-        verify(repository)
-                .findById(work.getId());
-
-        verify(binaryStorage)
-                .read(storageKey);
+        verify(repository).findById(work.getId());
+        verify(binaryStorage).read(storageKey);
     }
 
     @Test
@@ -842,25 +725,19 @@ class CatalogServiceTests {
         UUID ownerId = UUID.randomUUID();
         UUID anotherUserId = UUID.randomUUID();
 
-        Work work =
-                new Work(
-                        ownerId,
-                        "Private Draft Work",
-                        null,
-                        WorkType.COMIC,
-                        ReadingDirection.LEFT_TO_RIGHT,
-                        PresentationMode.SINGLE_PAGE
-                );
+        Work work = new Work(
+                ownerId,
+                "Private Draft Work",
+                null,
+                WorkType.COMIC,
+                ReadingDirection.LEFT_TO_RIGHT,
+                PresentationMode.SINGLE_PAGE
+        );
 
         String storageKey =
-                "covers/"
-                        + work.getId()
-                        + "/cover-file";
+                "covers/" + work.getId() + "/cover-file";
 
-        work.setCover(
-                storageKey,
-                "image/webp"
-        );
+        work.setCover(storageKey, "image/webp");
 
         when(repository.findById(work.getId()))
                 .thenReturn(Optional.of(work));
@@ -870,19 +747,12 @@ class CatalogServiceTests {
                         anotherUserId,
                         work.getId()
                 )
-        ).isInstanceOf(
-                WorkAccessDeniedException.class
-        );
+        ).isInstanceOf(WorkAccessDeniedException.class);
 
-        verify(repository)
-                .findById(work.getId());
+        verify(repository).findById(work.getId());
 
-        verify(
-                binaryStorage,
-                never()
-        ).read(
-                any(String.class)
-        );
+        verify(binaryStorage, never())
+                .read(any(String.class));
     }
 
     @Test
@@ -904,24 +774,18 @@ class CatalogServiceTests {
         String newStorageKey =
                 "covers/" + work.getId() + "/replacement";
 
-        work.setCover(
-                originalStorageKey,
-                "image/webp"
-        );
+        work.setCover(originalStorageKey, "image/webp");
 
-        byte[] content =
-                "replacement-cover".getBytes();
+        byte[] content = "replacement-cover".getBytes();
 
         when(repository.findByIdForUpdate(work.getId()))
                 .thenReturn(Optional.of(work));
 
-        when(
-                binaryStorage.store(
-                        "covers",
-                        work.getId(),
-                        content
-                )
-        ).thenReturn(newStorageKey);
+        when(binaryStorage.store(
+                "covers",
+                work.getId(),
+                content
+        )).thenReturn(newStorageKey);
 
         simulateTransactionCompletion(
                 () -> catalogService.setCover(
@@ -942,7 +806,16 @@ class CatalogServiceTests {
         verify(repository)
                 .findByIdForUpdate(work.getId());
 
-        verify(binaryStorage)
+        InOrder uploadOrder =
+                inOrder(storageOperationGuard, binaryStorage);
+
+        uploadOrder.verify(storageOperationGuard)
+                .lockForUpload();
+
+        uploadOrder.verify(binaryStorage)
+                .store("covers", work.getId(), content);
+
+        uploadOrder.verify(binaryStorage)
                 .delete(originalStorageKey);
 
         verify(binaryStorage, never())
@@ -965,10 +838,7 @@ class CatalogServiceTests {
         String storageKey =
                 "covers/" + work.getId() + "/original";
 
-        work.setCover(
-                storageKey,
-                "image/webp"
-        );
+        work.setCover(storageKey, "image/webp");
 
         when(repository.findByIdForUpdate(work.getId()))
                 .thenReturn(Optional.of(work));
@@ -981,17 +851,13 @@ class CatalogServiceTests {
                 TransactionSynchronization.STATUS_COMMITTED
         );
 
-        assertThat(work.getCoverStorageKey())
-                .isNull();
-
-        assertThat(work.getCoverContentType())
-                .isNull();
+        assertThat(work.getCoverStorageKey()).isNull();
+        assertThat(work.getCoverContentType()).isNull();
 
         verify(repository)
                 .findByIdForUpdate(work.getId());
 
-        verify(binaryStorage)
-                .delete(storageKey);
+        verify(binaryStorage).delete(storageKey);
     }
 
     @Test
@@ -1010,10 +876,7 @@ class CatalogServiceTests {
         String storageKey =
                 "covers/" + work.getId() + "/original";
 
-        work.setCover(
-                storageKey,
-                "image/webp"
-        );
+        work.setCover(storageKey, "image/webp");
 
         when(repository.findByIdForUpdate(work.getId()))
                 .thenReturn(Optional.of(work));
