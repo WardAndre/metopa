@@ -2,16 +2,16 @@
 
 Documentação da estratégia de testes automatizados do backend do Metopa.
 
-Os testes são utilizados para validar regras de domínio, persistência, autenticação, autorização, contratos HTTP, modularidade, descoberta pública, moderação administrativa, armazenamento binário, consistência transacional, concorrência e reconciliação de arquivos órfãos.
+Os testes são utilizados para validar regras de domínio, persistência, autenticação, autorização, proteção CSRF, contratos HTTP, modularidade, descoberta pública, moderação administrativa, armazenamento binário, consistência transacional, concorrência e reconciliação de arquivos órfãos.
 
-O projeto utiliza Java 25, Spring Boot 4.1.1, JUnit, Mockito, Spring Test e PostgreSQL 18.6.
+O projeto utiliza Java 25, Spring Boot 4.1.1, Spring Modulith 2.1.1, JUnit, Mockito, Spring Test e PostgreSQL 18.6.
 
 ## 1. Estado atual
 
 A última execução local completa da suíte apresentou:
 
 ```text
-Tests run: 495
+Tests run: 504
 Failures: 0
 Errors: 0
 Skipped: 0
@@ -19,19 +19,53 @@ Skipped: 0
 BUILD SUCCESS
 ```
 
-A execução foi realizada em **28 de novembro de 2026**, através do comando:
+A execução foi realizada em **14 de dezembro de 2026**, durante o desenvolvimento da branch:
+
+```text
+fix/security-error-responses
+```
+
+Comando utilizado:
 
 ```bash
 ./scripts/test-backend.sh
 ```
 
-O script recriou `metopa_test` e executou `./mvnw clean verify`. O tempo total registrado foi de 2 minutos e 55 segundos, com código de saída `0`.
+O script recriou o banco `metopa_test` e executou `./mvnw clean verify`.
 
-O JAR `target/metopa-0.0.1-SNAPSHOT.jar`, com aproximadamente 60 MB, foi gerado e reempacotado com as dependências do Spring Boot. A execução direta do artefato em modo `dry-run` também foi validada.
+O tempo total registrado foi de aproximadamente 2 minutos e 14 segundos.
 
-Além dos testes automatizados, o Maven concluiu o empacotamento da aplicação como um JAR executável do Spring Boot.
+O Maven também concluiu a geração e o reempacotamento do artefato executável:
 
-Os checks do GitHub Actions foram aprovados durante o Pull Request da moderação mínima e após o merge na branch `main`. A validação local da reconciliação está concluída; a aprovação do CI e o merge de `feature/orphan-file-reconciliation` ainda estão pendentes.
+```text
+target/metopa-0.0.1-SNAPSHOT.jar
+```
+
+A correção acrescentou nove testes de integração com servidor HTTP real e atualizou os testes existentes de autorização.
+
+Além da suíte automatizada, o JAR foi executado diretamente para validar o comportamento das respostas de segurança através de requisições HTTP reais.
+
+A validação local da correção está concluída. A integração definitiva à branch `main` depende da aprovação dos checks obrigatórios e da conclusão do processo de Pull Request.
+
+### Referência histórica do backend MVP
+
+O backend MVP foi concluído em 29 de novembro de 2026, após a integração da reconciliação de arquivos órfãos pelo Pull Request #40.
+
+| Informação | Valor |
+|------------|-------|
+| Tag | `backend-mvp-v0.1.0` |
+| Commit de referência | `4bfc47e` |
+| Testes aprovados | 495 |
+| Módulos | 8 |
+| Migrations Flyway | 18 |
+| CI pré-merge | Aprovado |
+| CI pós-merge | Aprovado |
+
+A tag permanece como referência histórica imutável da conclusão do backend MVP.
+
+A correção posterior das respostas de segurança não altera essa tag.
+
+Uma nova referência de integração será estabelecida após a conclusão da correção, sua integração à `main` e a aprovação da CI correspondente.
 
 ### Histórico de validações
 
@@ -41,13 +75,18 @@ Os checks do GitHub Actions foram aprovados durante o Pull Request da moderaçã
 | 02/11/2026 | 273 | Exclusão de obras e integridade referencial |
 | 07/11/2026 | 304 | Descoberta pública paginada e busca por título |
 | 21/11/2026 | 441 | Moderação mínima, visibilidade, autorização administrativa e auditoria |
-| 28/11/2026 | 495 | Reconciliação de arquivos órfãos, segurança do filesystem, advisory locks e regressão em ambiente isolado |
+| 28/11/2026 | 495 | Reconciliação de arquivos órfãos, segurança do filesystem, advisory locks e ambiente isolado de testes |
+| 14/12/2026 | 504 | Correção das respostas HTTP de segurança e testes com servidor HTTP real |
 
 O histórico representa as validações completas registradas durante o desenvolvimento.
 
-A evolução de 304 para 441 testes também inclui ajustes e testes de regressão relacionados aos módulos existentes.
+A evolução de 304 para 441 testes inclui ajustes e testes de regressão relacionados aos módulos existentes.
 
-A evolução de 441 para 495 testes inclui 54 testes adicionais em relação à validação anterior, além de ajustes nos testes existentes. Na primeira regressão da reconciliação, 490 de 495 testes passaram; quatro erros decorreram de mocks ausentes e um da configuração do datasource. Após as correções, os 70 testes direcionados e a suíte completa foram aprovados.
+A evolução de 441 para 495 testes acrescentou 54 testes, além de ajustes nos testes existentes.
+
+A evolução de 495 para 504 testes acrescentou nove testes de integração relacionados às respostas de segurança.
+
+Os seis testes existentes de `WebSecurityAuthorizationTests` também foram revisados, sem aumentar a quantidade de testes dessa classe.
 
 A quantidade de testes não representa, isoladamente, uma medida de qualidade ou cobertura percentual.
 
@@ -60,13 +99,13 @@ A exclusão de obras introduziu cenários relacionados a:
 - rejeição da exclusão de obras com installments `PUBLISHED`;
 - exclusão física da capa após commit;
 - preservação da obra e da capa após rollback;
-- autorização baseada na propriedade da obra;
+- autorização baseada na propriedade;
 - autenticação e CSRF;
 - tratamento de recursos inexistentes;
 - conflitos HTTP;
 - concorrência entre exclusão e criação de installments;
 - integridade referencial;
-- exclusão das referências de biblioteca, progresso e gêneros.
+- exclusão de referências de biblioteca, progresso e gêneros.
 
 Posteriormente, a descoberta pública passou a oferecer paginação, busca parcial por título e combinação com o filtro de gênero.
 
@@ -95,8 +134,7 @@ A implementação da moderação mínima ampliou a cobertura para:
 - listagem e paginação de denúncias;
 - início de análise;
 - resolução administrativa;
-- restrição de obras;
-- restauração de obras;
+- restrição e restauração de obras;
 - auditoria das ações;
 - transições inválidas;
 - operações duplicadas;
@@ -107,14 +145,39 @@ A implementação da moderação mínima ampliou a cobertura para:
 
 A reconciliação de arquivos órfãos acrescentou cenários relacionados a:
 
-- inventário de arquivos gerenciados e formato canônico das chaves;
-- proteção contra caminhos inválidos, links simbólicos e tipos de arquivo incompatíveis;
-- preservação de referências de capas e páginas, inclusive de obras restritas e conteúdo em draft;
+- inventário de arquivos gerenciados;
+- formato canônico das chaves;
+- proteção contra caminhos inválidos;
+- links simbólicos;
+- tipos de arquivo incompatíveis;
+- preservação de referências de capas e páginas;
+- preservação de arquivos de obras restritas e installments em draft;
 - identificação de candidatos sem exclusão no modo `dry-run`;
-- exclusão de candidatos no modo `delete`, sob advisory lock exclusivo;
+- exclusão de candidatos no modo `delete`;
+- advisory locks compartilhados e exclusivos;
 - coordenação com uploads em transações ainda abertas;
-- falhas de inventário, consultas e exclusão, com recálculo em nova execução;
-- idempotência e configuração do CLI.
+- falhas de inventário, consultas e exclusão;
+- recálculo dos candidatos em nova execução;
+- idempotência;
+- configuração e execução operacional do CLI.
+
+A correção das respostas de segurança ampliou a cobertura para:
+
+- distinção entre `401 Unauthorized` e `403 Forbidden`;
+- login sem CSRF;
+- login com CSRF inválido;
+- credenciais inválidas com CSRF válido;
+- autenticação bem-sucedida;
+- logout sem CSRF;
+- preservação da autenticação após logout rejeitado;
+- logout bem-sucedido;
+- consulta do usuário autenticado;
+- acesso anônimo a recursos protegidos;
+- acesso direto ao endpoint `/error`;
+- preservação dos endpoints públicos;
+- respostas `application/problem+json`;
+- comportamento real da cadeia de filtros do Spring Security;
+- validação através de servidor HTTP embarcado.
 
 A suíte também mantém a cobertura de consistência transacional das capas, incluindo compensação após rollback, limpeza após commit e operações concorrentes.
 
@@ -129,9 +192,9 @@ Como consequência, quatro classes de testes de repositório foram ajustadas par
 
 As migrations V11–V18 acrescentaram a persistência e as restrições relacionadas à moderação, aos papéis de acesso e à visibilidade das obras.
 
-A suíte utiliza diferentes níveis de teste para validar tanto o comportamento isolado das classes quanto o funcionamento integrado da aplicação.
+A reconciliação de arquivos órfãos e a correção das respostas de segurança não exigiram novas migrations.
 
-**O número de testes não é utilizado isoladamente como indicador de qualidade.** O objetivo principal é verificar comportamentos relevantes, regras de negócio e possíveis regressões.
+**O objetivo principal da estratégia de testes é verificar comportamentos relevantes, regras de negócio, contratos e possíveis regressões, e não simplesmente aumentar a quantidade de testes.**
 
 ## 2. Objetivos
 
@@ -142,6 +205,9 @@ A estratégia de testes busca:
 - garantir a integridade dos dados;
 - validar contratos HTTP;
 - verificar autenticação e autorização;
+- preservar a proteção CSRF;
+- distinguir corretamente falhas de autenticação e autorização;
+- validar respostas de segurança observadas pelo cliente;
 - preservar limites arquiteturais;
 - validar operações com arquivos binários;
 - verificar comportamentos transacionais;
@@ -154,14 +220,18 @@ A estratégia de testes busca:
 - verificar o histórico de auditoria;
 - validar a visibilidade pública das obras;
 - impedir alterações parciais em operações transacionais;
-- permitir a evolução incremental do MVP;
-- verificar a reconciliação de arquivos sem referência e a preservação de conteúdo válido;
+- verificar a reconciliação de arquivos sem referência;
+- preservar conteúdo válido;
 - validar a coordenação de uploads com operações de manutenção;
+- validar a integração entre backend e frontend;
+- permitir a evolução incremental do projeto;
 - fornecer feedback automatizado através da CI.
 
 O Metopa utiliza testes automatizados como parte do fluxo de desenvolvimento, especialmente em alterações que envolvem persistência, segurança, consultas públicas, operações destrutivas e transições de estado.
 
 A validação local é complementada pelo GitHub Actions.
+
+Quando o comportamento depende do processamento real de requisições HTTP, a validação também pode incluir testes com servidor embarcado e execução operacional do JAR.
 
 ## 3. Tipos de teste
 
@@ -191,7 +261,7 @@ Esses testes são adequados para:
 
 Os testes unitários permitem identificar problemas rapidamente durante o desenvolvimento.
 
-Entretanto, não substituem testes de integração quando o comportamento depende de transações reais, SQL, bloqueios PostgreSQL ou configuração do Spring Security.
+Entretanto, não substituem testes de integração quando o comportamento depende de transações reais, SQL, bloqueios PostgreSQL, configuração do Spring Security ou processamento de requisições pelo servidor HTTP.
 
 #### Catalog
 
@@ -208,7 +278,9 @@ Os testes de remoção de capas verificam:
 
 Os testes de visibilidade verificam as regras de domínio associadas aos estados `PUBLIC` e `RESTRICTED`.
 
-`CatalogServiceTests` utiliza um mock de `StorageOperationGuard` e verifica com `InOrder` a aquisição do lock compartilhado antes de `BinaryStorage.store()`, inclusive nos fluxos de substituição com commit ou rollback. Uploads rejeitados por falta de propriedade não devem adquirir o lock nem armazenar arquivos.
+`CatalogServiceTests` utiliza um mock de `StorageOperationGuard` e verifica com `InOrder` a aquisição do lock compartilhado antes de `BinaryStorage.store()`, inclusive nos fluxos de substituição com commit ou rollback.
+
+Uploads rejeitados por falta de propriedade não devem adquirir o lock nem armazenar arquivos.
 
 #### Publication
 
@@ -229,7 +301,9 @@ Esses testes utilizam mocks e não executam diretamente o operador PostgreSQL `I
 
 A correspondência real é verificada por testes de persistência.
 
-`PublicationServiceTests` verifica a ordem entre `lockForUpload()`, armazenamento e persistência da página. Os cenários de upload rejeitado verificam que o lock e a gravação física não são executados.
+`PublicationServiceTests` verifica também a ordem entre `lockForUpload()`, armazenamento e persistência da página.
+
+Os cenários de upload rejeitado verificam que o lock e a gravação física não são executados.
 
 #### Moderation
 
@@ -250,9 +324,15 @@ Os testes do serviço verificam a orquestração das dependências, sem substitu
 
 #### Media e Reconciliation
 
-`LocalBinaryStorageTests` utiliza filesystem de teste real para verificar o contrato de armazenamento, sem depender de PostgreSQL. `OrphanFileReconciliationServiceTests` utiliza mocks das APIs de catálogo, publicação, armazenamento, guard e gerenciador de transações para verificar a seleção dos candidatos e o comportamento diante de falhas.
+`LocalBinaryStorageTests` utiliza filesystem de teste real para verificar o contrato de armazenamento, sem depender de PostgreSQL.
 
-`OrphanFileReconciliationRunnerTests` verifica a seleção dos modos, os logs e a propagação de exceções. `OrphanFileReconciliationRunnerConfigurationTests` verifica a ativação do componente conforme o profile e a configuração do modo. Os testes de configuração não substituem a execução de um processo Java real.
+`OrphanFileReconciliationServiceTests` utiliza mocks das APIs de catálogo, publicação, armazenamento, guard e gerenciador de transações para verificar a seleção dos candidatos e o comportamento diante de falhas.
+
+`OrphanFileReconciliationRunnerTests` verifica a seleção dos modos, os logs e a propagação de exceções.
+
+`OrphanFileReconciliationRunnerConfigurationTests` verifica a ativação do componente conforme o profile e a configuração do modo.
+
+Os testes de configuração não substituem a execução de um processo Java real.
 
 ### 3.2. Testes de integração
 
@@ -262,15 +342,17 @@ Conforme o cenário, utilizam:
 
 - contexto real do Spring Boot;
 - endpoints Spring MVC;
+- servidor HTTP embarcado;
 - autenticação e sessões HTTP;
 - proteção CSRF;
 - persistência real no PostgreSQL;
 - migrations Flyway;
 - transações reais;
 - bloqueios pessimistas;
+- advisory locks;
 - armazenamento binário no filesystem local.
 
-Esses testes são relevantes para funcionalidades cujo comportamento depende da integração entre aplicação, banco e armazenamento físico.
+Esses testes são relevantes para funcionalidades cujo comportamento depende da integração entre aplicação, banco, armazenamento físico e infraestrutura HTTP.
 
 #### Consistência de arquivos
 
@@ -327,7 +409,38 @@ Esses cenários não poderiam ser reproduzidos integralmente apenas com mocks.
 
 `StorageOperationGuardIntegrationTests` utiliza PostgreSQL real e transações independentes para verificar a compatibilidade entre locks compartilhados e a exclusividade do lock de reconciliação.
 
-`OrphanFileReconciliationIntegrationTests` combina PostgreSQL, filesystem e serviços reais para verificar o inventário, a preservação de referências, a exclusão de órfãos e os dois sentidos de coordenação entre uploads e reconciliação. O modo destrutivo é exercitado exclusivamente sobre dados e arquivos de teste.
+`OrphanFileReconciliationIntegrationTests` combina PostgreSQL, filesystem e serviços reais para verificar:
+
+- inventário;
+- preservação de referências;
+- exclusão de órfãos;
+- idempotência;
+- coordenação entre uploads e reconciliação.
+
+O modo destrutivo é exercitado exclusivamente sobre dados e arquivos de teste.
+
+#### Segurança HTTP
+
+`SecurityErrorResponseIntegrationTests` utiliza um contexto completo do Spring Boot com servidor HTTP embarcado em porta aleatória:
+
+```java
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
+)
+```
+
+A classe realiza requisições HTTP reais, permitindo observar:
+
+- processamento pela cadeia de filtros;
+- comportamento do `CsrfFilter`;
+- autenticação;
+- manutenção dos cookies de sessão;
+- resolução de falhas de acesso;
+- códigos HTTP finais;
+- `Content-Type`;
+- conteúdo das respostas de erro.
+
+Essa abordagem complementa o MockMvc e permite verificar comportamentos dependentes do container servlet.
 
 ### 3.3. Testes de contratos HTTP
 
@@ -344,10 +457,41 @@ Entre os aspectos validados estão:
 - proteção CSRF;
 - códigos HTTP;
 - representações retornadas;
+- respostas de erro estruturadas;
 - metadados de paginação;
 - persistência dos efeitos, quando aplicável.
 
 O Spring MockMvc é utilizado para exercitar a camada HTTP sem exigir um servidor externo iniciado manualmente.
+
+Para comportamentos dependentes do processamento completo do container servlet, também são utilizados testes com servidor HTTP real.
+
+#### Respostas de segurança
+
+A correção das respostas de segurança possui cobertura complementar em:
+
+```text
+WebSecurityAuthorizationTests
+SecurityErrorResponseIntegrationTests
+```
+
+`WebSecurityAuthorizationTests` verifica as regras de autorização e as respostas produzidas pela configuração do Spring Security.
+
+`SecurityErrorResponseIntegrationTests` verifica o comportamento final observado através de uma conexão HTTP real.
+
+Os testes preservam a distinção entre:
+
+- ausência de autenticação;
+- falha de autenticação;
+- acesso negado;
+- falha de validação CSRF.
+
+As respostas de segurança são retornadas com:
+
+```text
+Content-Type: application/problem+json
+```
+
+A correção não desabilita CSRF, não flexibiliza permissões e não torna `/error` um endpoint público.
 
 #### Remoção de capas
 
@@ -377,7 +521,7 @@ Os testes verificam:
 | Situação | Resposta |
 |----------|----------|
 | Proprietário exclui obra sem installments | `204` |
-| Usuário não autenticado | `401` |
+| Usuário não autenticado, sem rejeição anterior por CSRF | `401` |
 | Usuário não autorizado | `403` |
 | CSRF ausente ou inválido | `403` |
 | Obra inexistente | `404` |
@@ -482,13 +626,29 @@ moderation
 reconciliation
 ```
 
+A verificação é realizada por:
+
+```text
+ModularityTests
+```
+
 O objetivo é preservar o encapsulamento dos domínios.
 
 A exclusão de obras utiliza `WorkDeletionGuard`, definido por `catalog` e implementado em `publication.internal`.
 
 A moderação utiliza APIs públicas de `catalog` para validar obras e modificar sua visibilidade.
 
-O módulo `reconciliation` declara dependências permitidas de `media`, `catalog` e `publication`. A reconciliação consulta referências pelas APIs públicas dos módulos, sem acessar diretamente seus repositories internos. A remoção do `spring-modulith-starter-jpa` de eventos, não utilizado pelo projeto, não elimina a verificação de modularidade nem o Spring Data JPA utilizado pelos domínios.
+O módulo `reconciliation` declara dependências permitidas de:
+
+```text
+media
+catalog
+publication
+```
+
+A reconciliação consulta referências pelas APIs públicas dos módulos, sem acessar diretamente seus repositories internos.
+
+A remoção do `spring-modulith-starter-jpa` de eventos, não utilizado pelo projeto, não elimina a verificação de modularidade nem o Spring Data JPA utilizado pelos domínios.
 
 As entidades e repositories internos não devem ser acessados livremente por outros módulos.
 
@@ -496,7 +656,9 @@ A descoberta pública possui uma integração diferente: `publication` executa c
 
 O teste de modularidade verifica dependências entre módulos Java, não todas as referências SQL entre tabelas.
 
-Essa limitação está documentada em [ARCHITECTURE.md](ARCHITECTURE.md).
+A correção das respostas de segurança permanece dentro do módulo `identity`, sem introduzir novos módulos ou dependências entre domínios.
+
+Esses limites estão documentados em [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 4. Executando os testes
 
@@ -514,6 +676,8 @@ O Maven Wrapper já está incluído no repositório.
 
 Não é necessário instalar o Maven globalmente.
 
+Para a validação operacional através de HTTP, também é recomendado possuir `curl`.
+
 ### 4.2. Iniciar o PostgreSQL
 
 Na raiz do projeto:
@@ -530,7 +694,11 @@ docker compose ps
 
 Os testes de integração que utilizam o banco dependem de uma instância PostgreSQL acessível.
 
-A integração automática com Docker Compose permanece disponível para a aplicação normal, mas está desabilitada nos testes. O PostgreSQL deve estar iniciado antes de executar o script local. A configuração de testes não deve utilizar o datasource de desenvolvimento.
+A integração automática com Docker Compose permanece disponível para a aplicação normal, mas está desabilitada nos testes.
+
+O PostgreSQL deve estar iniciado antes de executar o script local.
+
+A configuração de testes não deve utilizar o datasource de desenvolvimento.
 
 O Flyway valida e aplica as migrations necessárias durante a inicialização.
 
@@ -542,31 +710,53 @@ Com o PostgreSQL iniciado, o procedimento local recomendado é:
 ./scripts/test-backend.sh
 ```
 
-**Atenção:** o script exclui e recria integralmente `metopa_test`. Esse banco deve conter somente dados descartáveis. Não execute duas instâncias do script simultaneamente nem utilize o banco de testes em outra aplicação durante a execução.
+**Atenção:** o script exclui e recria integralmente `metopa_test`.
 
-O script verifica a disponibilidade do PostgreSQL e se `POSTGRES_DB` corresponde a `metopa`, obtém as credenciais do container, recria somente `metopa_test`, configura o datasource por variáveis de ambiente e executa `./mvnw clean verify`. O Flyway reconstrói o schema com as 18 migrations. A fase `clean` remove `target/`, incluindo os artefatos e os diretórios de armazenamento de testes anteriores.
+Esse banco deve conter somente dados descartáveis.
+
+Não execute duas instâncias do script simultaneamente nem utilize o banco de testes em outra aplicação durante a execução.
+
+O script:
+
+1. verifica a disponibilidade do PostgreSQL;
+2. verifica se `POSTGRES_DB` corresponde a `metopa`;
+3. obtém as credenciais do container;
+4. recria somente `metopa_test`;
+5. configura o datasource por variáveis de ambiente;
+6. desabilita a integração automática com Docker Compose;
+7. executa `./mvnw clean verify`.
+
+O Flyway reconstrói o schema com as 18 migrations.
+
+A fase `clean` remove `target/`, incluindo artefatos, relatórios e diretórios de armazenamento de testes anteriores.
 
 | Comando | Finalidade |
 |---------|------------|
 | `./scripts/test-backend.sh` | Recriar o banco de testes e executar `clean verify` |
 | `./scripts/test-backend.sh NomeDaClasse` | Recriar o banco de testes e executar `clean test` para uma classe |
-| `./mvnw test` | Executar os testes da fase `test`, com datasource de testes previamente configurado |
-| `./mvnw clean test` | Limpar o build anterior e executar os testes, sem recriar o banco |
+| `./mvnw test` | Executar os testes com datasource previamente configurado |
+| `./mvnw clean test` | Limpar o build e executar os testes, sem recriar o banco |
 | `./mvnw verify` | Executar as fases até `verify`, sem recriar o banco |
 | `./mvnw clean verify` | Validar e empacotar com build limpo, sem recriar o banco |
 
-A execução direta da suíte ou de testes dependentes de PostgreSQL pelo Maven ou pela IDE exige configuração explícita das credenciais e da URL do banco de testes, conforme a seção 12. A execução direta não oferece a recriação automática do banco realizada pelo script.
+A execução direta da suíte ou de testes dependentes de PostgreSQL pelo Maven ou pela IDE exige configuração explícita das credenciais e da URL do banco de testes, conforme a seção 12.
 
-Os testes de integração atuais, incluindo testes com `@SpringBootTest`, são executados pelo Maven Surefire durante a fase `test`, conforme as convenções do projeto.
+As variáveis exportadas internamente por `scripts/test-backend.sh` não permanecem disponíveis no terminal depois que o script termina.
+
+Portanto, executar `./mvnw clean verify` imediatamente após o script não equivale necessariamente a repetir a execução nas mesmas condições.
+
+A execução direta também não oferece a recriação automática do banco realizada pelo script.
+
+Os testes de integração atuais, incluindo testes com `@SpringBootTest` e servidor HTTP embarcado, são executados pelo Maven Surefire durante a fase `test`, conforme as convenções do projeto.
 
 A classificação como integração depende do comportamento exercitado, não necessariamente da fase `integration-test`.
 
 Executar `verify` não significa automaticamente que exista uma suíte separada controlada pelo Maven Failsafe Plugin.
 
-Última validação:
+Última validação local:
 
 ```text
-Tests run: 495, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 504, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
@@ -574,13 +764,9 @@ BUILD SUCCESS
 
 Durante o desenvolvimento, é possível executar somente a classe relacionada à funcionalidade modificada.
 
-Testes unitários sem dependência do banco podem ser executados diretamente pelo Maven. Para testes de repositório ou integração, prefira o script de ambiente isolado.
+Testes unitários sem dependência do banco podem ser executados diretamente pelo Maven.
 
-Exemplo:
-
-```bash
-./mvnw -Dtest=PublicationServiceTests test
-```
+Para testes de repositório ou integração, prefira o script de ambiente isolado.
 
 #### Catalog
 
@@ -648,10 +834,16 @@ Papéis e contas:
 ./mvnw -Dtest=UserAccountTests test
 ```
 
-Integração com Spring Security:
+Carregamento de usuários e autoridades:
 
 ```bash
 ./scripts/test-backend.sh IdentityUserDetailsServiceTests
+```
+
+Autenticação:
+
+```bash
+./scripts/test-backend.sh AuthenticationIntegrationTests
 ```
 
 Autorização HTTP:
@@ -659,6 +851,21 @@ Autorização HTTP:
 ```bash
 ./scripts/test-backend.sh WebSecurityAuthorizationTests
 ```
+
+Respostas de segurança com servidor HTTP real:
+
+```bash
+./scripts/test-backend.sh SecurityErrorResponseIntegrationTests
+```
+
+Validação registrada durante a correção:
+
+| Classe | Testes aprovados |
+|--------|------------------|
+| `WebSecurityAuthorizationTests` | 6 |
+| `SecurityErrorResponseIntegrationTests` | 9 |
+
+Esses testes fazem parte da suíte completa de 504 testes.
 
 #### Moderation
 
@@ -730,11 +937,20 @@ Runner e configuração:
 ./mvnw -Dtest=OrphanFileReconciliationRunnerTests,OrphanFileReconciliationRunnerConfigurationTests test
 ```
 
-Locks e reconciliação em integração (execute separadamente):
+Locks e reconciliação em integração:
 
 ```bash
 ./scripts/test-backend.sh StorageOperationGuardIntegrationTests
+```
+
+```bash
 ./scripts/test-backend.sh OrphanFileReconciliationIntegrationTests
+```
+
+#### Modularidade
+
+```bash
+./mvnw -Dtest=ModularityTests test
 ```
 
 #### Executar um método específico
@@ -745,7 +961,13 @@ O Maven Surefire permite selecionar um método pelo formato:
 -Dtest=NomeDaClasse#nomeDoMetodo
 ```
 
-O script local aceita apenas um nome de classe opcional, sem `#metodo`, curingas ou listas. Para selecionar um método de integração, configure o datasource de testes e as credenciais previamente, conforme a seção 12.4. Os comandos abaixo não recriam o banco; execute-os apenas sobre dados descartáveis de teste.
+O script local aceita apenas um nome de classe opcional, sem `#metodo`, curingas ou listas.
+
+Para selecionar um método de integração, configure o datasource de testes e as credenciais previamente, conforme a seção 12.4.
+
+Os comandos abaixo não recriam o banco.
+
+Execute-os apenas sobre dados descartáveis de teste.
 
 Exemplos existentes:
 
@@ -794,7 +1016,23 @@ Esses relatórios permitem identificar:
 
 Em caso de falha, a investigação deve começar pelo teste afetado e pelo comportamento esperado.
 
-Preserve os relatórios relevantes antes de repetir o script, pois `clean` remove `target/surefire-reports/`. Uma falha de inicialização do contexto deve ser investigada pela cadeia `Caused by`, não somente pelo resumo `Failed to load ApplicationContext`.
+Preserve os relatórios relevantes antes de repetir o script, pois `clean` remove `target/surefire-reports/`.
+
+Uma falha de inicialização do contexto deve ser investigada pela cadeia `Caused by`, não somente pelo resumo:
+
+```text
+Failed to load ApplicationContext
+```
+
+É importante distinguir:
+
+- falha de assertion;
+- exceção durante o teste;
+- falha de configuração;
+- indisponibilidade de infraestrutura;
+- regressão funcional.
+
+Uma quantidade elevada de erros pode decorrer de uma única falha de inicialização compartilhada por vários testes.
 
 ### 4.6. Integração contínua com GitHub Actions
 
@@ -821,11 +1059,36 @@ Opções:
 | `-B` | Executar Maven em modo batch |
 | `-ntp` | Desabilitar o progresso de transferências |
 
-A CI utiliza um serviço PostgreSQL próprio com o banco `metopa_ci`. As variáveis `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME` e `SPRING_DATASOURCE_PASSWORD` configuram a conexão, substituindo a URL local de testes. `SPRING_DOCKER_COMPOSE_ENABLED=false` mantém a integração automática desabilitada.
+A CI utiliza um serviço PostgreSQL próprio com o banco:
 
-A CI não utiliza o script local nem depende da instalação do desenvolvedor. O serviço de banco é criado para a execução do job.
+```text
+metopa_ci
+```
 
-Os testes de repositório que utilizam PostgreSQL explicitam `@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)` quando necessário, evitando a substituição automática do datasource por um banco embarcado.
+As variáveis:
+
+```text
+SPRING_DATASOURCE_URL
+SPRING_DATASOURCE_USERNAME
+SPRING_DATASOURCE_PASSWORD
+SPRING_DOCKER_COMPOSE_ENABLED
+```
+
+configuram a conexão e mantêm desabilitada a integração automática com Docker Compose.
+
+A CI não utiliza o script local nem depende da instalação do desenvolvedor.
+
+O serviço de banco é criado para a execução do job.
+
+Os testes de repositório que utilizam PostgreSQL explicitam:
+
+```java
+@AutoConfigureTestDatabase(
+        replace = AutoConfigureTestDatabase.Replace.NONE
+)
+```
+
+quando necessário, evitando a substituição automática do datasource por um banco embarcado.
 
 O workflow está configurado para validar:
 
@@ -833,7 +1096,7 @@ O workflow está configurado para validar:
 - pushes na branch `main`;
 - execuções manuais.
 
-A branch principal utiliza os checks obrigatórios como parte do processo de integração.
+A branch principal utiliza checks obrigatórios como parte do processo de integração.
 
 Fluxo:
 
@@ -850,7 +1113,7 @@ Testes específicos
 Revisão de código e documentação
     |
     v
-Push da branch
+Commit e push
     |
     v
 Pull Request para main
@@ -868,11 +1131,15 @@ Merge
 CI após merge
 ```
 
-O Pull Request da moderação mínima foi integrado após a aprovação dos checks.
+Os Pull Requests da moderação mínima e da reconciliação de arquivos órfãos foram integrados após a aprovação dos checks.
 
-A execução posterior ao merge também foi aprovada.
+As execuções posteriores aos respectivos merges também foram aprovadas.
 
-Esse resultado é histórico, referente à moderação mínima. O workflow permanece inalterado para a reconciliação, e sua aprovação deverá ser confirmada no Pull Request correspondente.
+A referência histórica `backend-mvp-v0.1.0` foi estabelecida após a conclusão desse processo.
+
+A correção das respostas de segurança mantém o workflow existente.
+
+Os resultados da CI dessa correção devem ser confirmados durante sua integração.
 
 O sucesso local não substitui a validação na CI.
 
@@ -880,36 +1147,244 @@ Da mesma forma, o sucesso da CI não elimina a necessidade de revisão da implem
 
 ### 4.7. Validação operacional do CLI e do JAR
 
-Os testes do runner verificam a lógica de seleção dos modos, mas não comprovam por si só a inicialização e o encerramento de um processo Java. Por isso, a reconciliação foi também exercitada manualmente, em um diretório temporário contendo apenas arquivos sintéticos.
+Os testes do runner verificam a lógica de seleção dos modos, mas não comprovam por si só a inicialização e o encerramento de um processo Java.
 
-O profile `reconciliation` inicia a aplicação sem servidor HTTP. O modo padrão é `dry-run`; `delete` exige seleção explícita. A execução via Maven utiliza `spring-boot:run` com o profile e os argumentos correspondentes. Consulte o [README](../README.md) para os comandos operacionais.
+Por isso, a reconciliação foi também exercitada manualmente, em um diretório temporário contendo apenas arquivos sintéticos.
+
+O profile `reconciliation` inicia a aplicação sem servidor HTTP.
+
+O modo padrão é `dry-run`.
+
+O modo `delete` exige seleção explícita.
+
+A execução via Maven utiliza `spring-boot:run` com o profile e os argumentos correspondentes.
+
+Consulte o [README](../README.md) para os comandos operacionais.
 
 **Resultados via Maven — 27/11/2026**
 
 | Cenário | Resultado observado | Código de saída |
 |---------|---------------------|-----------------|
 | `dry-run` com inventário vazio | 0 candidatos | `0` |
-| `dry-run` com capa e página órfãs | 2 candidatos; ambos preservados, assim como o arquivo não gerenciado | `0` |
-| `delete` explícito | 2 chaves processadas; arquivos órfãos removidos e arquivo não gerenciado preservado | `0` |
+| `dry-run` com capa e página órfãs | 2 candidatos; arquivos preservados | `0` |
+| `delete` explícito | 2 chaves processadas; órfãos removidos | `0` |
 | Nova execução `delete` | 0 chaves processadas | `0` |
 | Modo inválido | Erro de inicialização; arquivos preservados | `1` |
 | Modo omitido | `dry-run` padrão; 1 candidato preservado | `0` |
 
-Esses cenários utilizaram arquivos sintéticos em storage temporário, com o PostgreSQL de desenvolvimento disponível. O CLI não inseriu registros de teste nesse banco. Uma execução anterior havia apresentado erro de tabela `event_publication` inexistente durante o encerramento; após remover o starter JPA de eventos não utilizado, o erro deixou de ocorrer nas execuções verificadas.
+O arquivo não gerenciado foi preservado durante os cenários de identificação e exclusão.
+
+Esses cenários utilizaram arquivos sintéticos em storage temporário, com o PostgreSQL de desenvolvimento disponível.
+
+O CLI não inseriu registros de teste nesse banco.
+
+Uma execução anterior havia apresentado erro de tabela `event_publication` inexistente durante o encerramento.
+
+Após remover o starter JPA de eventos não utilizado, o erro deixou de ocorrer nas execuções verificadas.
 
 **Resultado via JAR — 28/11/2026**
 
-Após a aprovação dos 495 testes e o empacotamento, o artefato foi executado diretamente com `java -jar`, profile `reconciliation`, modo `dry-run`, datasource `metopa_test` e storage temporário sintético. O resultado foi:
+Após a aprovação dos 495 testes e o empacotamento, o artefato foi executado diretamente com `java -jar`, utilizando:
+
+- profile `reconciliation`;
+- modo `dry-run`;
+- datasource `metopa_test`;
+- storage temporário sintético.
+
+Resultado:
 
 ```text
 Dry-run completed. Candidates: 1
 ```
 
-O log confirmou a validação das 18 migrations, a conexão com `metopa_test`, a ausência de inicialização do Tomcat e o encerramento do Hibernate e do HikariCP. O código de saída foi `0`, os dois arquivos permaneceram presentes e o container PostgreSQL continuou em execução.
+O log confirmou:
 
-O modo `delete` foi validado via Maven e testes de integração, não diretamente pelo JAR. O modo `dry-run` não exclui arquivos, mas a inicialização da aplicação pode aplicar migrations pendentes.
+- validação das 18 migrations;
+- conexão com `metopa_test`;
+- ausência de inicialização do Tomcat;
+- encerramento do Hibernate;
+- encerramento do HikariCP.
 
-**Segurança operacional:** os cenários manuais utilizaram inventário sintético, sem dados reais de usuários. Em uma operação efetiva, o banco e o storage devem corresponder ao mesmo ambiente. Nunca execute `delete` sobre o storage real com um banco de testes ou outro banco incompatível. Revise o `dry-run` e mantenha backups apropriados. Não reutilize a lista de candidatos como autorização permanente para exclusão.
+O código de saída foi `0`.
+
+Os dois arquivos permaneceram presentes e o container PostgreSQL continuou em execução.
+
+O modo `delete` foi validado via Maven e testes de integração, não diretamente pelo JAR.
+
+O modo `dry-run` não exclui arquivos, mas a inicialização da aplicação pode aplicar migrations pendentes.
+
+**Segurança operacional:** os cenários manuais utilizaram inventário sintético, sem dados reais de usuários.
+
+Em uma operação efetiva, o banco e o storage devem corresponder ao mesmo ambiente.
+
+Nunca execute `delete` sobre o storage real com um banco de testes ou outro banco incompatível.
+
+Revise o `dry-run` e mantenha backups apropriados.
+
+Não reutilize a lista de candidatos como autorização permanente para exclusão.
+
+### 4.8. Validação operacional das respostas de segurança
+
+A correção das respostas de segurança foi identificada durante a integração real entre backend e frontend.
+
+Uma requisição de login sem CSRF era inicialmente rejeitada com `403 Forbidden`.
+
+Entretanto, o processamento interno de erro podia encaminhar a requisição para `/error`.
+
+Como esse endpoint permanecia protegido, o resultado observado pelo cliente era `401 Unauthorized`.
+
+Esse comportamento foi reproduzido através de requisições HTTP reais antes da implementação da correção.
+
+Após a implementação e a aprovação dos 504 testes, o comportamento foi novamente validado utilizando o JAR executável.
+
+#### Preparação do ambiente
+
+Com o PostgreSQL iniciado e a suíte completa aprovada:
+
+```bash
+./scripts/test-backend.sh
+```
+
+O JAR deve estar disponível em:
+
+```text
+target/metopa-0.0.1-SNAPSHOT.jar
+```
+
+A execução operacional deve utilizar o banco `metopa_test` e um diretório temporário de armazenamento.
+
+Exemplo, a partir da raiz do projeto:
+
+```bash
+(
+    set -e
+
+    export SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:5432/metopa_test"
+
+    export SPRING_DATASOURCE_USERNAME="$(
+        docker compose exec -T postgres sh -ec 'printf "%s" "$POSTGRES_USER"'
+    )"
+
+    export SPRING_DATASOURCE_PASSWORD="$(
+        docker compose exec -T postgres sh -ec 'printf "%s" "$POSTGRES_PASSWORD"'
+    )"
+
+    test -n "$SPRING_DATASOURCE_USERNAME"
+    test -n "$SPRING_DATASOURCE_PASSWORD"
+
+    export SPRING_DOCKER_COMPOSE_ENABLED=false
+
+    export METOPA_STORAGE_ROOT="$(mktemp -d /tmp/metopa-security.XXXXXX)"
+
+    echo "Temporary storage: $METOPA_STORAGE_ROOT"
+
+    java -jar target/metopa-0.0.1-SNAPSHOT.jar \
+        --server.address=127.0.0.1 \
+        --server.port=8080 \
+        --logging.level.org.springframework.security=DEBUG
+)
+```
+
+Esse comando mantém as credenciais dentro do subshell, utiliza um banco descartável e evita o uso do armazenamento normal da aplicação.
+
+A aplicação deve permanecer em execução enquanto as requisições são realizadas em outro terminal.
+
+O profile `reconciliation` não deve ser utilizado para essa validação, pois desabilita o servidor HTTP.
+
+#### Consulta anônima do usuário autenticado
+
+```bash
+curl -i -sS http://127.0.0.1:8080/api/auth/me
+```
+
+Resultado esperado:
+
+```http
+HTTP/1.1 401
+Content-Type: application/problem+json;charset=UTF-8
+```
+
+```json
+{
+  "title": "Authentication required",
+  "status": 401,
+  "detail": "Authentication is required to access this resource."
+}
+```
+
+#### Login sem CSRF
+
+```bash
+curl -i -sS \
+  -X POST http://127.0.0.1:8080/api/auth/login \
+  -H 'Accept: application/json' \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data 'username=security-probe&password=invalid-password'
+```
+
+Resultado esperado:
+
+```http
+HTTP/1.1 403
+Content-Type: application/problem+json;charset=UTF-8
+```
+
+```json
+{
+  "title": "Access denied",
+  "status": 403,
+  "detail": "Access to this resource is denied."
+}
+```
+
+Nesse cenário, as credenciais não chegam a ser validadas, pois a requisição é rejeitada anteriormente pela proteção CSRF.
+
+#### Acesso direto a `/error`
+
+```bash
+curl -i -sS http://127.0.0.1:8080/error
+```
+
+Resultado esperado para uma requisição anônima:
+
+```http
+HTTP/1.1 401
+Content-Type: application/problem+json;charset=UTF-8
+```
+
+A resposta deve continuar indicando que autenticação é necessária.
+
+O endpoint não foi liberado para corrigir o problema original.
+
+#### Comparação antes e depois da correção
+
+| Requisição | Antes | Depois |
+|------------|-------|--------|
+| `GET /api/auth/me` anônimo | `401` | `401` |
+| `POST /api/auth/login` sem CSRF | `401` incorreto | `403` |
+| `GET /error` anônimo | `401` | `401` |
+
+A validação operacional realizada em 14/12/2026 confirmou os três resultados esperados.
+
+Também confirmou:
+
+- inicialização do Tomcat;
+- conexão com `metopa_test`;
+- validação das 18 migrations;
+- funcionamento da cadeia de filtros;
+- respostas estruturadas em `application/problem+json`;
+- preservação dos mecanismos existentes de segurança.
+
+A matriz automatizada de nove testes complementa essa validação manual e verifica os fluxos com tokens CSRF e sessões autenticadas.
+
+Ao concluir a validação:
+
+1. encerre a aplicação com `Ctrl+C`;
+2. verifique o diretório temporário utilizado;
+3. remova apenas os arquivos e diretórios descartáveis correspondentes;
+4. mantenha o PostgreSQL disponível, caso novas validações sejam necessárias.
+
+Não execute o script de recriação do banco enquanto o JAR estiver utilizando `metopa_test`.
 
 ## 5. Estratégia de desenvolvimento
 
@@ -933,11 +1408,17 @@ Antes da implementação, o teste deve falhar pela ausência desse comportamento
 
 Essa falha confirma que o teste consegue identificar o problema.
 
+Para correções identificadas durante integração operacional, a reprodução manual também fornece evidência do comportamento incorreto.
+
+Essa reprodução não substitui os testes automatizados de regressão.
+
 ### 5.2. GREEN
 
 Em seguida, é implementada a menor alteração necessária para satisfazer o teste.
 
 A prioridade é corrigir o comportamento preservando os contratos existentes.
+
+Uma correção de segurança não deve ser obtida desabilitando mecanismos necessários à proteção da aplicação.
 
 ### 5.3. REFACTOR
 
@@ -951,7 +1432,9 @@ São avaliados:
 - encapsulamento;
 - nomes;
 - necessidade real de abstrações;
-- respeito aos limites modulares.
+- respeito aos limites modulares;
+- preservação dos contratos;
+- preservação dos mecanismos de segurança.
 
 O refactor não deve alterar o comportamento validado.
 
@@ -966,6 +1449,8 @@ Depois da implementação, com PostgreSQL disponível:
 A validação completa ajuda a detectar regressões.
 
 O comando também executa as fases posteriores aos testes, incluindo empacotamento.
+
+Quando a alteração envolve comportamento dependente do servidor HTTP ou da inicialização da aplicação, recomenda-se validar também o JAR executável.
 
 ### 5.5. Exemplo: consistência transacional das capas
 
@@ -1003,9 +1488,7 @@ Esse resultado representa um marco histórico, não a contagem atual.
 
 A `feature/creator-cover-removal` acrescentou cenários funcionais, transacionais, de segurança e concorrência.
 
-**Primeiro cenário — remoção de capa existente**
-
-`shouldRemoveExistingCoverForWorkOwner()` verificou o comportamento esperado para a exclusão da capa pelo proprietário.
+O primeiro cenário verificou o comportamento esperado para a exclusão da capa pelo proprietário.
 
 Durante o RED, o endpoint retornava `405 Method Not Allowed`.
 
@@ -1016,41 +1499,20 @@ A implementação introduziu:
 - `Work.clearCover()`;
 - limpeza física após commit.
 
-**Segundo cenário — rollback**
+Os cenários desenvolvidos foram:
 
-`shouldPreserveCoverWhenRemovalRollsBack()` verifica a preservação da referência e do arquivo após rollback.
-
-**Terceiro cenário — idempotência**
-
-`shouldRemoveCoverIdempotentlyWhenWorkHasNoCover()` verifica a resposta `204 No Content` quando a obra já não possui capa.
-
-**Quarto cenário — propriedade**
-
-`shouldRejectCoverRemovalFromAnotherUser()` verifica a rejeição com `403 Forbidden`.
-
-**Quinto cenário — autenticação**
-
-`shouldRejectUnauthenticatedCoverRemoval()` verifica a rejeição de requisições sem sessão.
-
-**Sexto cenário — CSRF**
-
-`shouldRequireCsrfForCoverRemoval()` verifica a proteção contra requisições sem token válido.
-
-**Sétimo cenário — obra inexistente**
-
-`shouldReturnNotFoundWhenRemovingCoverFromNonexistentWork()` identificou a necessidade de tratar `WorkNotFoundException` na camada HTTP.
-
-**Oitavo cenário — concorrência**
-
-`shouldPreserveReplacementWhenCoverRemovalCommitsConcurrently()` verifica a coordenação entre remoção e substituição.
-
-**Nono cenário — callback de commit**
-
-`shouldDeleteCoverFileAfterRemovalCommit()` verifica a execução da limpeza após commit.
-
-**Décimo cenário — callback de rollback**
-
-`shouldPreserveCoverFileAfterRemovalRollback()` verifica a ausência de exclusão física após rollback.
+| Teste | Comportamento |
+|-------|---------------|
+| `shouldRemoveExistingCoverForWorkOwner()` | Remoção válida |
+| `shouldPreserveCoverWhenRemovalRollsBack()` | Preservação após rollback |
+| `shouldRemoveCoverIdempotentlyWhenWorkHasNoCover()` | Idempotência |
+| `shouldRejectCoverRemovalFromAnotherUser()` | Autorização por propriedade |
+| `shouldRejectUnauthenticatedCoverRemoval()` | Autenticação |
+| `shouldRequireCsrfForCoverRemoval()` | Proteção CSRF |
+| `shouldReturnNotFoundWhenRemovingCoverFromNonexistentWork()` | Recurso inexistente |
+| `shouldPreserveReplacementWhenCoverRemovalCommitsConcurrently()` | Concorrência |
+| `shouldDeleteCoverFileAfterRemovalCommit()` | Callback de commit |
+| `shouldPreserveCoverFileAfterRemovalRollback()` | Callback de rollback |
 
 A validação histórica dessa feature concluiu com 258 testes aprovados.
 
@@ -1138,8 +1600,8 @@ O tamanho permitido é de 1 a 50.
 
 Os testes verificam:
 
-- obras publicadas;
-- exclusão de drafts;
+- obras com conteúdo publicado;
+- exclusão de obras que possuem apenas drafts;
 - prevenção de duplicados;
 - filtragem por gênero;
 - paginação no PostgreSQL;
@@ -1246,8 +1708,6 @@ O desenvolvimento passou a verificar:
 - persistência;
 - resposta HTTP;
 - autenticação e CSRF.
-
-As regras são verificadas em diferentes camadas.
 
 Classes relacionadas:
 
@@ -1368,13 +1828,13 @@ Os testes verificam:
 
 - restauração válida;
 - preservação da decisão;
-- persistência do evento de auditoria;
+- persistência da auditoria;
 - rejeição de restauração duplicada;
 - rejeição de usuários regulares;
 - rollback;
 - recuperação do acesso público.
 
-Os cenários de descoberta verificam o comportamento:
+Para um recurso público que possui conteúdo publicado, os cenários verificam:
 
 ```text
 PUBLIC
@@ -1385,7 +1845,7 @@ RESTRICTED
   ↓
 404 Not Found
 
-RESTORED
+PUBLIC novamente
   ↓
 200 OK
 ```
@@ -1396,13 +1856,187 @@ A suíte completa após a implementação da moderação mínima confirmou 441 t
 
 A `feature/orphan-file-reconciliation` acrescentou testes de inventário, consultas de referências, exclusão segura, coordenação concorrente, falhas e execução operacional.
 
-A primeira regressão completa executou 495 testes, com 490 aprovados, zero falhas de assertion e cinco erros. `CatalogServiceTests` e `PublicationServiceTests` precisaram de mocks para a nova dependência `StorageOperationGuard`. A falha de `ReadingProgressRepositoryTests` ocorreu porque o Spring tentou substituir o datasource por um banco embarcado indisponível.
+A primeira regressão completa executou 495 testes:
 
-Os testes de serviços foram atualizados para verificar a ordem de aquisição do lock e armazenamento. O teste de repositório recebeu `@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)`.
+```text
+Tests run: 495
+Failures: 0
+Errors: 5
+Skipped: 0
+```
 
-A validação direcionada confirmou 19 testes de catálogo, 50 de publicação e um de persistência de leitura. A segunda regressão completa confirmou 495 testes aprovados, sem falhas, erros ou testes ignorados, e gerou o JAR executável.
+Quatro erros ocorreram porque `CatalogServiceTests` e `PublicationServiceTests` ainda não possuíam mocks para a nova dependência `StorageOperationGuard`.
 
-A execução de `OrphanFileReconciliationIntegrationTests` também evidenciou acúmulo de registros quando o banco era reutilizado. Com o script local, duas execuções consecutivas partiram de um schema vazio, aplicaram as 18 migrations e aprovaram os oito cenários, com as mesmas contagens finais de registros verificadas. Isso demonstra repetibilidade entre essas execuções, não isolamento individual de todos os testes.
+A falha de `ReadingProgressRepositoryTests` ocorreu porque o Spring tentou substituir o datasource por um banco embarcado indisponível.
+
+Os testes de serviços foram atualizados para verificar a ordem de aquisição do lock e armazenamento.
+
+O teste de repositório recebeu:
+
+```java
+@AutoConfigureTestDatabase(
+        replace = AutoConfigureTestDatabase.Replace.NONE
+)
+```
+
+A validação direcionada confirmou:
+
+| Classe | Testes aprovados |
+|--------|------------------|
+| `CatalogServiceTests` | 19 |
+| `PublicationServiceTests` | 50 |
+| `ReadingProgressRepositoryTests` | 1 |
+| Total | 70 |
+
+A segunda regressão completa confirmou 495 testes aprovados, sem falhas, erros ou testes ignorados, e gerou o JAR executável.
+
+A execução de `OrphanFileReconciliationIntegrationTests` também evidenciou acúmulo de registros quando o banco era reutilizado.
+
+Com o script local, duas execuções consecutivas partiram de um schema vazio, aplicaram as 18 migrations e aprovaram os oito cenários, com as mesmas contagens finais de registros verificadas.
+
+Isso demonstra repetibilidade entre essas execuções, não isolamento individual de todos os testes.
+
+A feature foi posteriormente integrada pelo Pull Request #40.
+
+A CI pré-merge e a CI pós-merge foram aprovadas.
+
+O resultado passou a integrar a referência histórica `backend-mvp-v0.1.0`.
+
+### 5.15. Exemplo: correção das respostas de segurança
+
+A `fix/security-error-responses` foi iniciada após a implementação da infraestrutura HTTP compartilhada do frontend.
+
+Durante a integração real, foi identificado que uma requisição de login sem token CSRF retornava incorretamente:
+
+```http
+401 Unauthorized
+```
+
+O comportamento esperado era:
+
+```http
+403 Forbidden
+```
+
+#### Reprodução do problema
+
+A investigação identificou a seguinte sequência:
+
+```text
+POST /api/auth/login sem CSRF
+    |
+    v
+CsrfFilter rejeita a requisição
+    |
+    v
+AccessDeniedHandler padrão
+    |
+    v
+403 Forbidden
+    |
+    v
+Processamento interno de /error
+    |
+    v
+Verificação de autenticação
+    |
+    v
+401 Unauthorized observado pelo cliente
+```
+
+O problema não estava na ausência da proteção CSRF.
+
+A proteção funcionava inicialmente, mas o processamento posterior modificava a resposta observada pelo cliente.
+
+A reprodução foi confirmada através de requisições HTTP reais.
+
+#### Correção
+
+A implementação acrescentou um `AccessDeniedHandler` explícito em:
+
+```text
+WebSecurityConfiguration
+```
+
+O handler reutiliza o método existente `writeProblem()`.
+
+A resposta é escrita diretamente com:
+
+```text
+Status: 403
+Content-Type: application/problem+json
+```
+
+Sem depender de `sendError()` para o fluxo corrigido.
+
+A alteração preserva:
+
+- `CsrfFilter`;
+- autenticação por sessão;
+- `AuthenticationProvider`;
+- regras de autorização;
+- endpoints públicos;
+- endpoints privados;
+- autorização administrativa;
+- tratamento de credenciais inválidas;
+- proteção do endpoint `/error`.
+
+Não foram introduzidas novas migrations nem dependências.
+
+#### Testes de regressão
+
+Foi criada a classe:
+
+```text
+src/test/java/metopa/identity/web/SecurityErrorResponseIntegrationTests.java
+```
+
+A classe utiliza servidor HTTP real e contém nove cenários de integração.
+
+A classe existente:
+
+```text
+src/test/java/metopa/identity/web/WebSecurityAuthorizationTests.java
+```
+
+também foi atualizada para verificar os contratos de segurança.
+
+Validação direcionada:
+
+```text
+SecurityErrorResponseIntegrationTests: 9 testes aprovados
+WebSecurityAuthorizationTests: 6 testes aprovados
+```
+
+#### Regressão completa
+
+A suíte completa foi executada em ambiente isolado:
+
+```text
+Tests run: 504
+Failures: 0
+Errors: 0
+Skipped: 0
+
+BUILD SUCCESS
+```
+
+O JAR também foi executado diretamente e os códigos HTTP foram confirmados através de `curl`.
+
+#### Integração com o frontend
+
+A correção estabelece um contrato mais preciso para a futura implementação de autenticação por sessão no frontend.
+
+A normalização de respostas HTTP pode distinguir:
+
+- ausência de autenticação;
+- credenciais inválidas;
+- acesso negado;
+- falhas de CSRF.
+
+Entretanto, nem toda resposta `403` representa uma falha de CSRF, e uma resposta `403` não implica necessariamente que a sessão autenticada foi encerrada.
+
+A integração definitiva da correção deve preceder o início de `feature/session-authentication` no frontend.
 
 ## 6. Cobertura funcional
 
@@ -1427,15 +2061,31 @@ Os testes verificam:
 - papéis `USER` e `ADMIN`;
 - persistência do papel da conta;
 - carregamento das autoridades no Spring Security;
-- autorização de endpoints administrativos.
+- autorização de endpoints administrativos;
+- rejeição de login sem CSRF;
+- rejeição de login com CSRF inválido;
+- rejeição de logout sem CSRF;
+- preservação da sessão após logout rejeitado;
+- encerramento da sessão após logout válido;
+- distinção entre `401` e `403`;
+- respostas `application/problem+json`;
+- preservação dos endpoints públicos;
+- proteção do endpoint `/error`;
+- comportamento das respostas através de servidor HTTP real.
 
 Classes relacionadas:
 
 ```text
+CreateUserCommandTests
+IdentityServiceTests
+IdentityServiceValidationTests
 UserAccountTests
 UserAccountRepositoryTests
 IdentityUserDetailsServiceTests
+UserControllerTests
+AuthenticationIntegrationTests
 WebSecurityAuthorizationTests
+SecurityErrorResponseIntegrationTests
 ```
 
 O registro regular não deve conceder privilégios administrativos.
@@ -1467,7 +2117,7 @@ Os testes verificam:
 - transições de restrição e restauração;
 - persistência do estado de visibilidade.
 
-Classes específicas:
+Classes específicas de visibilidade:
 
 ```text
 WorkVisibilityTests
@@ -1488,7 +2138,7 @@ Os testes verificam:
 - unicidade de tipo e número;
 - atualização de metadados;
 - restrições do estado `DRAFT`;
-- imutabilidade de `PUBLISHED`;
+- restrições de modificação de `PUBLISHED`;
 - criação de páginas;
 - upload multipart;
 - armazenamento e leitura;
@@ -1497,7 +2147,7 @@ Os testes verificam:
 - exclusão de páginas;
 - exclusão de installments;
 - publicação;
-- consultas administrativas;
+- consultas de gerenciamento;
 - propriedade;
 - transações;
 - rollback;
@@ -1520,7 +2170,9 @@ A cobertura verifica que restringir uma obra não modifica os estados `PUBLISHED
 
 O bloqueio ocorre na disponibilização pública do conteúdo.
 
-`PageRepositoryTests` verifica a consulta das chaves de armazenamento de páginas, inclusive de installments em draft. A coleta de referências para reconciliação não depende do estado de publicação.
+`PageRepositoryTests` verifica a consulta das chaves de armazenamento de páginas, inclusive de installments em draft.
+
+A coleta de referências para reconciliação não depende do estado de publicação.
 
 ### 6.4. Library
 
@@ -1569,9 +2221,12 @@ Os testes verificam:
 - exclusão;
 - exclusão idempotente de arquivos inexistentes;
 - proteção contra caminhos fora da raiz;
-- validação do formato canônico das chaves e dos namespaces;
-- inventário de arquivos gerenciados, ordenação e exclusão idempotente;
-- rejeição de links simbólicos e tipos incompatíveis nos caminhos;
+- validação do formato canônico das chaves;
+- validação dos namespaces;
+- inventário de arquivos gerenciados;
+- ordenação do inventário;
+- rejeição de links simbólicos;
+- rejeição de tipos incompatíveis nos caminhos;
 - coordenação por advisory locks transacionais;
 - integração com `BinaryStorage`;
 - remoção após commit;
@@ -1670,11 +2325,22 @@ Os testes verificam:
 | `OrphanFileReconciliationRunnerTests` | 7 | Modos, logs, entrada inválida e propagação de falhas |
 | `OrphanFileReconciliationRunnerConfigurationTests` | 4 | Profile e configuração do modo |
 
-Os testes de `LocalBinaryStorageTests` (26 cenários) e `StorageOperationGuardIntegrationTests` (3 cenários) complementam essa cobertura no módulo `media`. Os números das classes referem-se à validação local desta implementação, não a uma suíte adicional separada dos 495 testes.
+Os testes de `LocalBinaryStorageTests` e `StorageOperationGuardIntegrationTests` complementam essa cobertura no módulo `media`.
+
+| Classe complementar | Testes |
+|---------------------|--------|
+| `LocalBinaryStorageTests` | 26 |
+| `StorageOperationGuardIntegrationTests` | 3 |
+
+Os números das classes referem-se à validação dessa implementação.
+
+Esses testes integravam a suíte histórica de 495 testes e permanecem incluídos na suíte atual de 504 testes.
+
+Não representam uma suíte adicional separada.
 
 ## 7. Segurança
 
-Os testes verificam os mecanismos de autenticação e autorização utilizados pela aplicação.
+Os testes verificam os mecanismos de autenticação, autorização, proteção CSRF e tratamento de falhas de segurança utilizados pela aplicação.
 
 ### 7.1. Autenticação
 
@@ -1684,9 +2350,25 @@ Os testes verificam respostas apropriadas para usuários não autenticados.
 
 A descoberta pública dispensa sessão.
 
-As operações administrativas de moderação exigem autenticação.
+As operações administrativas de moderação exigem autenticação e autorização.
 
 O carregamento das autoridades é validado em testes relacionados a `IdentityUserDetailsService`.
+
+A autenticação utiliza sessão HTTP e cookies gerenciados pelo servidor.
+
+O recebimento de um cookie `JSESSIONID` não demonstra, isoladamente, que o usuário está autenticado.
+
+Uma sessão também pode existir para armazenar informações relacionadas à proteção CSRF.
+
+A consulta:
+
+```http
+GET /api/auth/me
+```
+
+permite determinar se existe um usuário autenticado.
+
+Os testes verificam o estado da autenticação antes e depois de login e logout.
 
 ### 7.2. Autorização
 
@@ -1704,12 +2386,18 @@ Os testes verificam que usuários com papel `USER` não podem realizar transiç�
 
 A existência de sessão autenticada não significa autorização administrativa.
 
+A correção da resposta `403 Forbidden` não altera as regras de acesso existentes.
+
 ### 7.3. CSRF
 
 Operações protegidas que alteram estado exigem token CSRF válido.
 
 Os testes verificam:
 
+- registro de contas;
+- login;
+- logout;
+- criação e alteração de recursos protegidos;
 - exclusão de capas;
 - exclusão de obras;
 - registro de denúncias;
@@ -1717,7 +2405,27 @@ Os testes verificam:
 - resolução;
 - restauração.
 
-Uma requisição autenticada sem o token exigido deve ser rejeitada antes de modificar o estado persistido.
+Uma requisição sem o token exigido deve ser rejeitada antes de modificar o estado protegido.
+
+O token pode ser obtido através de:
+
+```http
+GET /api/auth/csrf
+```
+
+O cliente deve:
+
+1. obter o token;
+2. preservar os cookies associados;
+3. utilizar o nome de header informado pela API;
+4. enviar o token na requisição protegida;
+5. obter um novo token após alterações do estado de autenticação, quando necessário.
+
+A proteção CSRF pode rejeitar uma requisição antes da autenticação ou da autorização do recurso.
+
+Por isso, uma requisição anônima que utiliza um método protegido e não apresenta CSRF válido pode retornar `403 Forbidden`, mesmo quando o recurso também exige autenticação.
+
+Um `401 Unauthorized` não deve ser esperado automaticamente para todas as requisições anônimas, independentemente do método e dos demais requisitos de segurança.
 
 ### 7.4. Respostas HTTP
 
@@ -1734,15 +2442,75 @@ Os códigos verificados incluem:
 409 Conflict
 ```
 
+#### Autenticação necessária
+
+Quando uma requisição alcança a verificação de autenticação de um recurso protegido sem possuir uma sessão autenticada:
+
+```http
+401 Unauthorized
+```
+
+```json
+{
+  "title": "Authentication required",
+  "status": 401,
+  "detail": "Authentication is required to access this resource."
+}
+```
+
+#### Credenciais inválidas
+
+Quando a requisição de login apresenta CSRF válido, mas as credenciais são inválidas:
+
+```http
+401 Unauthorized
+```
+
+```json
+{
+  "title": "Authentication failed",
+  "status": 401,
+  "detail": "Invalid username or password."
+}
+```
+
+#### Acesso negado
+
+Quando uma requisição é rejeitada pelo tratamento de acesso negado do Spring Security:
+
+```http
+403 Forbidden
+```
+
+```json
+{
+  "title": "Access denied",
+  "status": 403,
+  "detail": "Access to this resource is denied."
+}
+```
+
+As respostas acima utilizam:
+
+```text
+application/problem+json
+```
+
+Os testes verificam a coerência entre o código HTTP e o campo `status` do corpo.
+
+As exceções de domínio tratadas pelos controllers podem possuir títulos e detalhes específicos.
+
+A existência de uma resposta `403` não significa que todos os erros de autorização possuam necessariamente o mesmo corpo.
+
 #### Remoção de capas
 
 | Situação | Resposta |
 |----------|----------|
 | Remoção válida | `204` |
 | Capa já ausente | `204` |
-| Sem autenticação | `401` |
+| Sem autenticação, sem rejeição anterior por CSRF | `401` |
 | Sem propriedade | `403` |
-| CSRF inválido | `403` |
+| CSRF ausente ou inválido | `403` |
 | Obra inexistente | `404` |
 
 #### Exclusão de obras
@@ -1752,9 +2520,9 @@ Os códigos verificados incluem:
 | Obra sem installments | `204` |
 | Obra com `DRAFT` | `409` |
 | Obra com `PUBLISHED` | `409` |
-| Sem autenticação | `401` |
+| Sem autenticação, sem rejeição anterior por CSRF | `401` |
 | Sem propriedade | `403` |
-| CSRF inválido | `403` |
+| CSRF ausente ou inválido | `403` |
 | Obra inexistente | `404` |
 
 A idempotência HTTP diz respeito ao efeito pretendido sobre o recurso, não à obrigação de repetir o mesmo código.
@@ -1779,9 +2547,9 @@ A idempotência HTTP diz respeito ao efeito pretendido sobre o recurso, não à 
 | Resolução válida | `204` |
 | Restauração válida | `204` |
 | Dados inválidos | `400` |
-| Sem autenticação | `401` |
+| Sem autenticação, sem rejeição anterior por CSRF | `401` |
 | Sem `ROLE_ADMIN` | `403` |
-| CSRF inválido | `403` |
+| CSRF ausente ou inválido | `403` |
 | Denúncia inexistente | `404` |
 | Transição inválida | `409` |
 | Operação duplicada incompatível | `409` |
@@ -1845,6 +2613,47 @@ A identidade do administrador utilizada na auditoria é obtida pela aplicação.
 
 O cliente não informa um identificador administrativo arbitrário para assumir a autoria da ação.
 
+### 7.8. Matriz de regressão das respostas de segurança
+
+`SecurityErrorResponseIntegrationTests` verifica nove cenários utilizando servidor HTTP real.
+
+| Cenário | Resultado esperado |
+|---------|--------------------|
+| Login sem CSRF | `403`; usuário permanece não autenticado |
+| Login com CSRF inválido | `403`; usuário permanece não autenticado |
+| Login com CSRF válido e credenciais inválidas | `401` |
+| Login com CSRF válido e credenciais válidas | `200`; sessão autenticada |
+| Logout sem CSRF | `403`; autenticação preservada |
+| Logout com CSRF válido | `200`; autenticação encerrada |
+| Consulta anônima a `/api/auth/me` | `401` |
+| Acesso anônimo direto a `/error` | `401` |
+| Consulta pública a `/api/works` | `200` |
+
+As verificações consideram, conforme o cenário:
+
+- código HTTP;
+- tipo de conteúdo;
+- corpo da resposta;
+- estado da autenticação;
+- preservação dos cookies;
+- comportamento posterior da sessão.
+
+Essa matriz complementa os testes existentes em `WebSecurityAuthorizationTests`.
+
+Os testes com servidor HTTP real são particularmente importantes porque o defeito original dependia do processamento interno de erro pelo container servlet.
+
+A utilização exclusiva de MockMvc poderia não reproduzir integralmente esse fluxo.
+
+A correção preserva o significado das respostas:
+
+```text
+401 = autenticação necessária ou falha de autenticação
+
+403 = requisição rejeitada por uma regra de acesso ou proteção
+```
+
+Uma resposta `403` não deve ser interpretada automaticamente como encerramento da sessão.
+
 ## 8. Testes de persistência
 
 O PostgreSQL é utilizado nos testes que dependem de comportamento relacional real.
@@ -1856,6 +2665,7 @@ Mocks não reproduzem integralmente:
 - transações;
 - rollback;
 - bloqueios;
+- advisory locks;
 - consultas SQL nativas;
 - ordenação e paginação;
 - isolamento entre transações.
@@ -2079,9 +2889,20 @@ A descoberta pública utiliza a visibilidade persistida para determinar a dispon
 
 `PageRepositoryTests.shouldFindReferencedPageStorageKeys()` verifica a recuperação de referências de páginas persistidas, inclusive em draft.
 
-As consultas são utilizadas por `CatalogService.findReferencedCoverStorageKeys()` e `PublicationService.findReferencedPageStorageKeys()`. Os testes não pressupõem que o conjunto de referências contenha apenas registros criados pelo cenário, pois outros testes podem ter confirmado transações no mesmo banco.
+As consultas são utilizadas por:
 
-A reconciliação não exige novas migrations: a estrutura existente, até a V18, fornece as referências necessárias.
+```text
+CatalogService.findReferencedCoverStorageKeys()
+PublicationService.findReferencedPageStorageKeys()
+```
+
+Os testes não pressupõem que o conjunto de referências contenha apenas registros criados pelo cenário, pois outros testes podem ter confirmado transações no mesmo banco.
+
+A reconciliação não exige novas migrations.
+
+A estrutura existente, até a V18, fornece as referências necessárias.
+
+A correção das respostas de segurança também mantém inalterado o schema relacional.
 
 ## 9. Testes de armazenamento binário
 
@@ -2097,6 +2918,8 @@ Os testes verificam armazenamento de arquivos e persistência dos metadados.
 
 Endpoints multipart são testados em integração com HTTP.
 
+Os uploads também são exercitados em cenários de rollback e coordenação com a reconciliação.
+
 ### 9.2. Leitura
 
 Os testes verificam a recuperação do conteúdo binário.
@@ -2105,7 +2928,7 @@ Também validam:
 
 - preservação do `Content-Type`;
 - autorização do proprietário;
-- indisponibilidade de conteúdo em `DRAFT`;
+- indisponibilidade pública de conteúdo em `DRAFT`;
 - indisponibilidade pública de conteúdo de obras `RESTRICTED`.
 
 ### 9.3. Exclusão
@@ -2128,7 +2951,7 @@ Na exclusão de obras:
 - o registro é removido;
 - a referência da capa é capturada;
 - o arquivo é excluído após commit;
-- rollback preserva tudo.
+- rollback preserva os dados.
 
 A restrição administrativa não utiliza exclusão física.
 
@@ -2138,6 +2961,8 @@ A implementação de filesystem verifica a resolução dos caminhos em relação
 
 Os testes incluem proteção contra operações fora dessa raiz.
 
+As chaves devem respeitar os namespaces e o formato canônico definidos pelo armazenamento.
+
 ### 9.5. Arquivos de obras restritas
 
 Arquivos de obras `RESTRICTED` continuam associados a registros existentes.
@@ -2146,31 +2971,53 @@ Eles não são automaticamente órfãos.
 
 A indisponibilidade pública é uma regra de autorização e visibilidade, não uma indicação de que o arquivo pode ser excluído.
 
-Essa distinção é verificada pelos testes de repositório e por `OrphanFileReconciliationIntegrationTests.shouldPreserveFilesBelongingToRestrictedWork()`.
+Essa distinção é verificada pelos testes de repositório e por:
+
+```text
+OrphanFileReconciliationIntegrationTests.shouldPreserveFilesBelongingToRestrictedWork()
+```
 
 ### 9.6. Inventário e segurança do filesystem
 
-`LocalBinaryStorageTests` possui 26 testes. A implementação reconhece chaves no formato `covers/<UUID>/<UUID>` ou `installments/<UUID>/<UUID>`, com UUIDs canônicos em minúsculas.
+`LocalBinaryStorageTests` possui 26 testes.
+
+A implementação reconhece chaves no formato:
+
+```text
+covers/<UUID>/<UUID>
+installments/<UUID>/<UUID>
+```
+
+Os UUIDs devem possuir representação canônica em minúsculas.
 
 Os cenários incluem:
 
 - inventário ordenado de arquivos regulares gerenciados;
 - inventário vazio quando a raiz não existe;
-- arquivos fora da estrutura gerenciada e UUIDs não canônicos ignorados;
-- links simbólicos ignorados durante inventário e rejeitados nos acessos diretos;
-- rejeição de raiz simbólica ou raiz que seja arquivo regular;
-- rejeição de caminhos absolutos, namespaces inválidos e chaves não canônicas;
+- arquivos fora da estrutura gerenciada ignorados;
+- UUIDs não canônicos ignorados durante inventário;
+- links simbólicos ignorados durante inventário;
+- links simbólicos rejeitados nos acessos diretos;
+- rejeição de raiz simbólica;
+- rejeição de raiz que seja arquivo regular;
+- rejeição de caminhos absolutos;
+- rejeição de namespaces inválidos;
+- rejeição de chaves não canônicas;
 - rejeição de diretórios como arquivos de leitura ou exclusão;
 - rejeição de diretórios de proprietário substituídos por arquivos regulares;
 - exclusão repetida ou de arquivo inexistente sem erro.
 
-Os testes utilizam diretórios isolados e verificam efeitos reais. Eles não demonstram proteção absoluta contra alterações externas concorrentes entre validação e acesso ao filesystem (TOCTOU). A raiz e seus ancestrais devem permanecer sob controle confiável.
+Os testes utilizam diretórios isolados e verificam efeitos reais.
+
+Eles não demonstram proteção absoluta contra alterações externas concorrentes entre validação e acesso ao filesystem (TOCTOU).
+
+A raiz e seus ancestrais devem permanecer sob controle confiável.
 
 ## 10. Testes de consistência transacional
 
 O PostgreSQL e o filesystem não compartilham uma transação distribuída.
 
-O Metopa utiliza estratégias complementares de compensação e limpeza.
+O Metopa utiliza estratégias complementares de compensação, limpeza e reconciliação.
 
 ### 10.1. Exclusão de páginas após commit
 
@@ -2482,7 +3329,11 @@ Limitações conhecidas:
 - falhas durante exclusão física;
 - interrupção antes do registro de compensação;
 - resultados transacionais incertos;
-- ausência de fila persistente, limpeza agendada e retentativas automáticas; a reconciliação atual é manual.
+- ausência de fila persistente;
+- ausência de limpeza agendada;
+- ausência de retentativas automáticas.
+
+A reconciliação atual é manual.
 
 Uma falha em `afterCommit()` pode deixar um arquivo presente após a alteração relacional confirmada.
 
@@ -2507,7 +3358,13 @@ A reconciliação compara o inventário de chaves gerenciadas com o conjunto de 
 7. falha no inventário sem excluir arquivos;
 8. recuperação em nova execução após falha de exclusão parcial.
 
-O último cenário simula a remoção do primeiro arquivo e a falha no segundo. A execução é interrompida, a transação é revertida e o terceiro arquivo não é processado. Na nova execução, o inventário é recalculado e os arquivos restantes são processados. O rollback não restaura o primeiro arquivo já excluído.
+O último cenário simula a remoção do primeiro arquivo e a falha no segundo.
+
+A execução é interrompida, a transação é revertida e o terceiro arquivo não é processado.
+
+Na nova execução, o inventário é recalculado e os arquivos restantes são processados.
+
+O rollback não restaura o primeiro arquivo já excluído.
 
 `OrphanFileReconciliationIntegrationTests` verifica oito cenários com PostgreSQL e filesystem reais:
 
@@ -2517,20 +3374,24 @@ O último cenário simula a remoção do primeiro arquivo e a falha no segundo. 
 | `shouldTemporarilyIdentifyUncommittedCoverAsCandidate` | Admite falso positivo temporário no `dry-run` durante upload aberto |
 | `shouldBlockCoverUploadWhileReconciliationHoldsExclusiveLock` | Impede gravação de nova capa enquanto a reconciliação mantém o lock |
 | `shouldBlockPageUploadWhileReconciliationHoldsExclusiveLock` | Impede gravação de nova página enquanto a reconciliação mantém o lock |
-| `shouldDeleteOnlyOrphanFilesAndPreserveReferencedContent` | Remove apenas órfãos, preserva conteúdo referenciado e valida repetição idempotente |
-| `shouldPreserveConcurrentCoverUploadDuringReconciliation` | Aguarda upload e preserva referência confirmada, removendo órfão real |
+| `shouldDeleteOnlyOrphanFilesAndPreserveReferencedContent` | Remove apenas órfãos, preserva referências e valida idempotência |
+| `shouldPreserveConcurrentCoverUploadDuringReconciliation` | Aguarda upload e preserva referência confirmada |
 | `shouldPreserveFilesBelongingToRestrictedWork` | Preserva arquivos referenciados de obra restrita |
-| `shouldRejectReconciliationInsideExistingTransaction` | Rejeita execução destrutiva dentro de uma transação preexistente |
+| `shouldRejectReconciliationInsideExistingTransaction` | Rejeita execução destrutiva dentro de transação preexistente |
 
-O modo `delete` abre uma transação com isolamento `READ_COMMITTED`, adquire o advisory lock exclusivo e recalcula os candidatos. Não reutiliza a lista produzida por uma simulação anterior.
+O modo `delete` abre uma transação com isolamento `READ_COMMITTED`, adquire o advisory lock exclusivo e recalcula os candidatos.
+
+Não reutiliza a lista produzida por uma simulação anterior.
 
 A contagem `Processed` indica chaves processadas com sucesso, não necessariamente arquivos fisicamente removidos, pois a ausência de um arquivo durante a exclusão é tratada de forma idempotente.
 
 ## 11. Testes de concorrência
 
-O Metopa utiliza bloqueios pessimistas para coordenar operações sobre o mesmo installment, obra ou denúncia. Também utiliza PostgreSQL advisory locks transacionais para coordenar uploads e reconciliação de arquivos órfãos.
+O Metopa utiliza bloqueios pessimistas para coordenar operações sobre o mesmo installment, obra ou denúncia.
 
-A implementação utiliza `PESSIMISTIC_WRITE`.
+Também utiliza PostgreSQL advisory locks transacionais para coordenar uploads e reconciliação de arquivos órfãos.
+
+A implementação de bloqueios sobre entidades utiliza `PESSIMISTIC_WRITE`.
 
 Os testes exercitam transações independentes.
 
@@ -2653,7 +3514,7 @@ Quando a decisão altera a visibilidade, o catálogo também bloqueia a obra.
 
 A restauração valida o estado da denúncia e a visibilidade atual.
 
-Os testes de integração verificam que operações incompatíveis não produzem estados finais parcialmente persistidos.
+Os testes de integração verificam a preservação da consistência diante de operações rejeitadas ou incompatíveis.
 
 Uma restauração duplicada é rejeitada e não deve produzir auditoria adicional.
 
@@ -2669,7 +3530,8 @@ Mocks verificam interações, mas não reproduzem integralmente:
 - restrições de unicidade;
 - persistência concorrente;
 - semântica de `ILIKE`;
-- agrupamento e paginação.
+- agrupamento e paginação;
+- advisory locks.
 
 Os testes unitários verificam a utilização dos métodos de repository.
 
@@ -2703,11 +3565,47 @@ Novos testes devem ser adicionados quando surgirem riscos concretos.
 - `shouldBlockUploadWhileReconciliationHoldsExclusiveLock()`;
 - `shouldAllowConcurrentUploadsToHoldSharedLocks()`.
 
-Uploads adquirem `pg_advisory_xact_lock_shared` antes da criação física do arquivo. A reconciliação destrutiva adquire `pg_advisory_xact_lock` para a mesma chave de coordenação. O PostgreSQL libera os locks transacionais ao concluir a transação.
+Uploads adquirem:
 
-Os testes de integração da reconciliação exercitam também a espera por upload ainda não confirmado e a proteção contra criação física de novas capas e páginas durante a manutenção exclusiva. O isolamento `READ_COMMITTED` permite consultar as referências confirmadas após adquirir o lock.
+```sql
+SELECT pg_advisory_xact_lock_shared(...);
+```
 
-As verificações temporais e os latches devem ser interpretados considerando o escalonamento das threads. Os testes não demonstram proteção contra escritores externos que não respeitam o protocolo, perda de conexão durante a operação ou todas as condições possíveis de corrida.
+antes da criação física do arquivo.
+
+A reconciliação destrutiva adquire:
+
+```sql
+SELECT pg_advisory_xact_lock(...);
+```
+
+para a mesma chave de coordenação.
+
+A chave utiliza:
+
+```text
+LOCK_NAMESPACE = 0x4D45544F
+STORAGE_LOCK_ID = 1
+```
+
+O PostgreSQL libera os locks transacionais ao concluir a transação.
+
+Os métodos do guard exigem uma transação existente através de `Propagation.MANDATORY`.
+
+Os testes de integração da reconciliação exercitam também:
+
+- espera por upload ainda não confirmado;
+- proteção contra criação física de novas capas;
+- proteção contra criação física de novas páginas;
+- preservação de referências confirmadas.
+
+O isolamento `READ_COMMITTED` permite consultar as referências confirmadas após adquirir o lock.
+
+A coordenação depende de operações que utilizam o mesmo banco PostgreSQL e respeitam o protocolo de locking.
+
+As verificações temporais e os latches devem ser interpretados considerando o escalonamento das threads.
+
+Os testes não demonstram proteção contra escritores externos que não respeitam o protocolo, perda de conexão durante a operação ou todas as condições possíveis de corrida.
 
 ## 12. Isolamento dos testes
 
@@ -2729,6 +3627,12 @@ Os testes de descoberta pública utilizam:
 metopa.storage.root=target/test-work-discovery-storage
 ```
 
+Os testes de reconciliação utilizam:
+
+```properties
+metopa.storage.root=target/test-orphan-reconciliation-storage
+```
+
 As verificações devem considerar PostgreSQL e filesystem.
 
 A migration V10 exige referências válidas de obras nos registros dependentes.
@@ -2747,7 +3651,11 @@ Nos testes de paginação, timestamps são ajustados explicitamente para estabel
 
 Os testes de listagem geral também consideram a quantidade anterior de obras publicadas.
 
-A recriação de `metopa_test` pelo script elimina dados residuais de execuções anteriores. Dentro de uma mesma execução, testes de integração podem confirmar transações; por isso, os cenários continuam preparando dados próprios e não pressupõem um banco vazio antes de cada método.
+A recriação de `metopa_test` pelo script elimina dados residuais de execuções anteriores.
+
+Dentro de uma mesma execução, testes de integração podem confirmar transações.
+
+Por isso, os cenários continuam preparando dados próprios e não pressupõem um banco vazio antes de cada método.
 
 ### 12.2. Isolamento da moderação
 
@@ -2771,7 +3679,9 @@ Testes de restauração não devem depender de restrições criadas em execuçõ
 | Storage padrão | `storage/` | `target/test-storage/` | `target/test-storage/` |
 | Ciclo de vida | Persistente | Recriado pelo script antes da execução | Temporário por job |
 
-Os bancos locais compartilham a mesma instância PostgreSQL e podem utilizar o mesmo usuário do container. A separação é lógica e não constitui isolamento de permissões ou de infraestrutura.
+Os bancos locais compartilham a mesma instância PostgreSQL e podem utilizar o mesmo usuário do container.
+
+A separação é lógica e não constitui isolamento de permissões ou de infraestrutura.
 
 A configuração em `src/test/resources/application.properties` é:
 
@@ -2786,15 +3696,35 @@ spring.datasource.hikari.minimum-idle=0
 metopa.storage.root=target/test-storage
 ```
 
-As credenciais são fornecidas pelo ambiente, sem armazenamento no código-fonte. As classes de integração podem sobrescrever a raiz padrão. A reconciliação utiliza `target/test-orphan-reconciliation-storage`, com limpeza do diretório antes de cada cenário da classe correspondente. Os dados relacionais confirmados por esses cenários podem permanecer até a próxima recriação do banco.
+As credenciais são fornecidas pelo ambiente, sem armazenamento no código-fonte.
 
-O script `scripts/test-backend.sh` recria somente `metopa_test`, sem remover `metopa` ou o volume Docker. Ele não deve ser executado simultaneamente com outra instância do script nem com consumidores do banco de testes. A recriação pode falhar se houver conexões ativas. Não é utilizado `dropdb --force`.
+As classes de integração podem sobrescrever a raiz padrão.
 
-A primeira execução de uma classe sobre o banco recriado deve aplicar as migrations V1–V18. A fase `clean` remove os diretórios de storage sob `target/`. Diretórios temporários fora de `target/` possuem ciclo de vida próprio.
+A reconciliação utiliza `target/test-orphan-reconciliation-storage`, com limpeza do diretório antes de cada cenário da classe correspondente.
+
+Os dados relacionais confirmados por esses cenários podem permanecer até a próxima recriação do banco.
+
+O script `scripts/test-backend.sh` recria somente `metopa_test`, sem remover `metopa` ou o volume Docker.
+
+Ele não deve ser executado simultaneamente com outra instância do script nem com consumidores do banco de testes.
+
+A recriação pode falhar se houver conexões ativas.
+
+Não é utilizado `dropdb --force`.
+
+A primeira execução de uma classe que inicializa a persistência sobre o banco recriado deve aplicar as migrations V1–V18.
+
+A fase `clean` remove os diretórios de storage sob `target/`.
+
+Diretórios temporários fora de `target/` possuem ciclo de vida próprio.
 
 ### 12.4. Execução direta pelo Maven ou IDE
 
-O script é a opção recomendada para a suíte completa e para classes de integração. Quando for necessário selecionar um método específico pelo Maven, utilize explicitamente o datasource de testes. Exemplo para Bash, a partir da raiz do projeto, com PostgreSQL ativo e `metopa_test` já criado:
+O script é a opção recomendada para a suíte completa e para classes de integração.
+
+Quando for necessário selecionar um método específico pelo Maven, utilize explicitamente o datasource de testes.
+
+Exemplo para Bash, a partir da raiz do projeto, com PostgreSQL ativo e `metopa_test` já criado:
 
 ```bash
 (
@@ -2815,11 +3745,49 @@ O script é a opção recomendada para a suíte completa e para classes de integ
 )
 ```
 
-Esse comando não recria o banco. Utilize apenas dados descartáveis e considere a existência de registros deixados por testes anteriores. O subshell limita as variáveis exportadas ao processo de execução. Não imprima as credenciais nem as inclua em arquivos versionados.
+Esse comando não recria o banco.
 
-Na IDE, configure as mesmas variáveis para a execução de testes dependentes de PostgreSQL. Não aponte a configuração de testes para `metopa`. Testes puramente unitários podem ser executados sem datasource.
+Utilize apenas dados descartáveis e considere a existência de registros deixados por testes anteriores.
+
+O subshell limita as variáveis exportadas ao processo de execução.
+
+Não imprima as credenciais nem as inclua em arquivos versionados.
+
+Na IDE, configure as mesmas variáveis para a execução de testes dependentes de PostgreSQL.
+
+Não aponte a configuração de testes para `metopa`.
+
+Testes puramente unitários podem ser executados sem datasource.
 
 O GitHub Actions configura seu próprio banco `metopa_ci` por variáveis de ambiente e não executa o script local.
+
+### 12.5. Isolamento dos testes HTTP reais
+
+`SecurityErrorResponseIntegrationTests` utiliza uma porta HTTP aleatória.
+
+Isso evita depender de um servidor de desenvolvimento previamente iniciado em `localhost:8080`.
+
+Os cenários devem preparar:
+
+- usuários de teste;
+- credenciais válidas ou inválidas conforme o comportamento verificado;
+- cookies de sessão;
+- tokens CSRF;
+- estado inicial de autenticação.
+
+Uma sessão estabelecida por um cenário não deve ser utilizada implicitamente por outro.
+
+Quando a verificação depende da continuidade da sessão, os cookies precisam ser preservados dentro do próprio cenário.
+
+Uma validação manual do JAR deve utilizar:
+
+- banco de testes;
+- storage temporário;
+- endereço local;
+- porta disponível;
+- credenciais de teste.
+
+Os testes com servidor HTTP embarcado não exigem que o desenvolvedor inicie manualmente outra instância da aplicação.
 
 ### Recomendações
 
@@ -2841,7 +3809,11 @@ O GitHub Actions configura seu próprio banco `metopa_ci` por variáveis de ambi
 - criar denúncias independentes;
 - preparar explicitamente os papéis de acesso;
 - verificar o histórico de auditoria;
-- preservar dados utilizados por outros cenários.
+- preservar dados utilizados por outros cenários;
+- isolar sessões HTTP;
+- obter tokens CSRF conforme o estado da sessão;
+- não depender de servidores externos iniciados manualmente;
+- não executar o script destrutivo de testes sobre bancos de desenvolvimento.
 
 ## 13. Diagnóstico de falhas
 
@@ -2882,14 +3854,29 @@ Após as migrations V11–V18, verificar também as constraints de moderação, 
 Verificar:
 
 - sessão autenticada;
+- cookies;
+- credenciais;
 - papel do usuário;
 - autoridades carregadas;
 - `ROLE_ADMIN`;
 - propriedade da obra;
-- CSRF;
-- código esperado.
+- token CSRF;
+- nome do header CSRF;
+- associação do token à sessão;
+- código HTTP esperado;
+- conteúdo da resposta de erro.
 
 Um usuário autenticado com papel regular não deve receber autorização administrativa.
+
+Uma requisição rejeitada por CSRF pode não alcançar a validação de credenciais.
+
+Uma resposta `403` não deve ser automaticamente interpretada como ausência de autenticação.
+
+Quando necessário, confirme o estado da sessão através de:
+
+```http
+GET /api/auth/me
+```
 
 ### 13.4. Falhas de armazenamento
 
@@ -2913,6 +3900,7 @@ Na exclusão de obras, confirmar que a limpeza ocorreu após commit.
 Verificar:
 
 - bloqueio pessimista;
+- advisory locks;
 - transações independentes;
 - ordem dos eventos;
 - commit e rollback;
@@ -2937,11 +3925,44 @@ Verificar:
 - `@RestControllerAdvice`;
 - handlers locais;
 - `ProblemDetail`;
-- código esperado.
+- cadeia de filtros do Spring Security;
+- `AuthenticationEntryPoint`;
+- `AuthenticationFailureHandler`;
+- `AccessDeniedHandler`;
+- status HTTP;
+- tipo de conteúdo;
+- corpo da resposta.
 
 Na exclusão de obras, `WorkHasInstallmentsException` é tratado por `CatalogExceptionHandler`, retornando `409 Conflict`.
 
 Na moderação, transições inválidas recebem tratamento HTTP de conflito.
+
+Falhas processadas antes de alcançar os controllers podem exigir tratamento na configuração do Spring Security.
+
+#### Respostas de segurança inconsistentes
+
+Se uma requisição sem CSRF retornar `401` quando deveria retornar `403`, verificar:
+
+- rejeição inicial pelo `CsrfFilter`;
+- handler responsável pela resposta;
+- utilização de `sendError()`;
+- processamento interno de erro;
+- eventual encaminhamento para `/error`;
+- resposta HTTP final observada pelo cliente.
+
+O defeito identificado durante a integração com o frontend envolvia exatamente esse fluxo.
+
+O tratamento explícito de acesso negado escreve a resposta diretamente e preserva o código `403`.
+
+Não se deve corrigir essa situação desabilitando CSRF ou tornando `/error` público.
+
+Quando necessário, reproduza o comportamento com servidor HTTP real e logging de segurança:
+
+```text
+--logging.level.org.springframework.security=DEBUG
+```
+
+O logging detalhado deve ser utilizado de forma controlada durante o diagnóstico.
 
 ### 13.7. Falhas na descoberta pública
 
@@ -3022,7 +4043,8 @@ Quando um Pull Request falhar na CI, verificar:
 - arquivos de teste;
 - concorrência;
 - dependências;
-- configuração do Maven.
+- configuração do Maven;
+- inicialização do servidor HTTP embarcado.
 
 O log do GitHub Actions deve indicar a etapa afetada.
 
@@ -3033,31 +4055,151 @@ Quando necessário, execute a classe individualmente antes da suíte completa.
 Na investigação de uma falha da reconciliação, verificar:
 
 - correspondência entre banco de dados e raiz de armazenamento;
-- formato canônico das chaves e arquivos não gerenciados;
+- formato canônico das chaves;
+- arquivos não gerenciados;
 - referências de capas e páginas, independentemente de publicação ou visibilidade;
 - aquisição do advisory lock antes do armazenamento e da reconciliação destrutiva;
-- isolamento `READ_COMMITTED` e ausência de transação preexistente no modo `delete`;
+- isolamento `READ_COMMITTED`;
+- ausência de transação preexistente no modo `delete`;
 - falhas de inventário ou consulta antes de excluir arquivos;
-- interrupção do processamento após falha de exclusão e recálculo em nova execução.
+- interrupção do processamento após falha de exclusão;
+- recálculo em nova execução.
 
 Não execute o modo `delete` sobre arquivos reais para investigar uma falha de testes.
 
-Na primeira regressão, quatro `NullPointerException` decorreram de `StorageOperationGuard` ausente nos mocks de `CatalogServiceTests` e `PublicationServiceTests`. O teste de leitura falhou com `Failed to replace DataSource with an embedded database for tests`. A correção utilizou `@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)` em `ReadingProgressRepositoryTests`. A validação direcionada e a regressão completa foram aprovadas depois das correções.
+Na primeira regressão da reconciliação, quatro `NullPointerException` decorreram de `StorageOperationGuard` ausente nos mocks de `CatalogServiceTests` e `PublicationServiceTests`.
 
-Se o script falhar, preserve os relatórios antes de executar novamente e verifique a disponibilidade do container, a configuração de `POSTGRES_DB`, as credenciais, a existência de conexões ativas em `metopa_test` e o código de saída. Não utilize o banco de desenvolvimento como alternativa.
+O teste de leitura falhou com:
 
-Os avisos de carregamento dinâmico do agente Mockito/Byte Buddy no Java 25 não impediram a execução validada. A configuração explícita do agente poderá ser avaliada em manutenção separada; os avisos não foram simplesmente suprimidos.
+```text
+Failed to replace DataSource with an embedded database for tests
+```
+
+A correção utilizou:
+
+```java
+@AutoConfigureTestDatabase(
+        replace = AutoConfigureTestDatabase.Replace.NONE
+)
+```
+
+em `ReadingProgressRepositoryTests`.
+
+A validação direcionada e a regressão completa foram aprovadas depois das correções.
+
+Se o script falhar, preserve os relatórios antes de executar novamente e verifique:
+
+- disponibilidade do container;
+- configuração de `POSTGRES_DB`;
+- credenciais;
+- existência de conexões ativas em `metopa_test`;
+- código de saída.
+
+Não utilize o banco de desenvolvimento como alternativa.
+
+Os avisos de carregamento dinâmico do agente Mockito/Byte Buddy no Java 25 não impediram as execuções validadas.
+
+A configuração explícita do agente poderá ser avaliada em manutenção separada.
+
+Os avisos não foram simplesmente suprimidos.
+
+### 13.11. Falhas de datasource durante execução direta
+
+Durante a validação da correção de segurança, a execução através do script local foi aprovada com 504 testes.
+
+Uma execução posterior utilizando diretamente `./mvnw clean verify`, sem reproduzir a configuração de ambiente do script, apresentou:
+
+```text
+Tests run: 504
+Failures: 0
+Errors: 243
+Skipped: 0
+
+BUILD FAILURE
+```
+
+A execução posterior através de:
+
+```bash
+./scripts/test-backend.sh
+```
+
+confirmou novamente:
+
+```text
+Tests run: 504
+Failures: 0
+Errors: 0
+Skipped: 0
+
+BUILD SUCCESS
+```
+
+As credenciais configuradas internamente pelo script não são exportadas de volta para o terminal que o iniciou.
+
+Portanto, a execução direta do Maven exige configuração própria do datasource.
+
+Uma falha de inicialização compartilhada pode provocar erros em várias classes sem representar regressões funcionais independentes.
+
+A investigação deve considerar os relatórios e a causa original do erro.
+
+### 13.12. Falhas na inicialização do JAR
+
+A execução direta do JAR pode apresentar:
+
+```text
+Failed to configure a DataSource:
+'url' attribute is not specified
+```
+
+quando a aplicação não possui uma configuração disponível de conexão com PostgreSQL.
+
+Verificar:
+
+- URL JDBC;
+- usuário;
+- senha;
+- disponibilidade do PostgreSQL;
+- profile ativo;
+- integração com Docker Compose;
+- presença das variáveis de ambiente necessárias.
+
+Para validação operacional sobre dados descartáveis, configure explicitamente:
+
+```text
+SPRING_DATASOURCE_URL
+SPRING_DATASOURCE_USERNAME
+SPRING_DATASOURCE_PASSWORD
+SPRING_DOCKER_COMPOSE_ENABLED
+METOPA_STORAGE_ROOT
+```
+
+A configuração de `src/test/resources/application.properties` não deve ser presumida como disponível no JAR de produção.
+
+Também é necessário verificar se:
+
+- o profile escolhido corresponde ao tipo de execução;
+- a porta HTTP está disponível;
+- o banco corresponde ao ambiente de teste;
+- a raiz de armazenamento está isolada.
+
+A inicialização operacional da correção de segurança foi aprovada após a configuração explícita do datasource e do storage temporário.
 
 ## 14. Critérios de conclusão de uma alteração
 
 Antes de concluir uma feature ou correção no backend, recomenda-se verificar:
 
 - [ ] Regras de negócio implementadas.
+- [ ] Comportamento incorreto reproduzido, quando aplicável.
 - [ ] Testes relevantes criados ou atualizados.
+- [ ] Testes de regressão aprovados.
 - [ ] Testes relacionados aprovados.
 - [ ] Cenários de erro considerados.
 - [ ] Autenticação e autorização verificadas.
 - [ ] CSRF considerado nas operações de escrita.
+- [ ] Distinção entre `401` e `403` preservada.
+- [ ] Contratos de erro verificados.
+- [ ] Endpoints públicos preservados.
 - [ ] Efeitos persistidos verificados.
 - [ ] Rollback analisado quando necessário.
 - [ ] Integridade referencial verificada.
@@ -3067,20 +4209,30 @@ Antes de concluir uma feature ou correção no backend, recomenda-se verificar:
 - [ ] Auditoria verificada quando aplicável.
 - [ ] Visibilidade pública validada.
 - [ ] Limites modulares preservados.
-- [ ] Suíte completa executada localmente com `./scripts/test-backend.sh` (`clean verify`).
-- [ ] Armazenamento de testes isolado e reconciliação validada quando aplicável.
-- [ ] Execução operacional do CLI e código de saída verificados quando aplicável.
+- [ ] Suíte completa executada localmente com `./scripts/test-backend.sh`.
+- [ ] JAR executável gerado.
+- [ ] Armazenamento de testes isolado.
+- [ ] Reconciliação validada quando aplicável.
+- [ ] Execução operacional do CLI verificada quando aplicável.
+- [ ] Comportamento através de servidor HTTP real verificado quando aplicável.
+- [ ] Compatibilidade com o frontend considerada.
 - [ ] Documentação atualizada.
 - [ ] `git diff --check` sem problemas.
+- [ ] Commit realizado.
+- [ ] Push realizado.
 - [ ] Pull Request preparada.
 - [ ] Checks obrigatórios aprovados.
-- [ ] CI após merge verificada quando aplicável.
+- [ ] CI após merge verificada.
+- [ ] Referências históricas preservadas.
+- [ ] Nova referência de integração estabelecida quando necessária.
 
-Para alterações exclusivamente documentais, a execução completa da suíte Java não é obrigatória quando nenhum código, teste ou arquivo de configuração de execução foi modificado.
+Para alterações exclusivamente documentais, a execução completa da suíte Java não é obrigatória quando nenhum código, teste, dependência ou arquivo de configuração de execução foi modificado.
+
+Os checks obrigatórios da integração continuam aplicáveis conforme as regras do repositório.
 
 ## 15. Evolução da estratégia
 
-A estratégia de testes deve acompanhar o desenvolvimento do MVP.
+A estratégia de testes deve acompanhar o desenvolvimento do projeto.
 
 Novas funcionalidades podem exigir:
 
@@ -3100,13 +4252,104 @@ Novas funcionalidades podem exigir:
 
 ### Reconciliação de arquivos órfãos — implementada
 
-A reconciliação integra a suíte atual e possui testes de armazenamento, referências, serviços, concorrência, integração e configuração do CLI. A validação local completa de 28/11/2026 confirmou 495 testes aprovados.
+A reconciliação integra a suíte atual e possui testes de armazenamento, referências, serviços, concorrência, integração e configuração do CLI.
 
-A implementação é manual e não oferece fila persistente, agendamento ou recuperação de arquivos ausentes. O modo `dry-run` pode apresentar candidatos temporários; o modo `delete` recalcula as referências e o inventário sob o lock exclusivo. Arquivos de obras restritas e installments em draft continuam protegidos quando possuem referências válidas.
+A validação local completa de 28/11/2026 confirmou 495 testes aprovados.
 
-A cobertura existente não comprova ausência de todas as condições de corrida, falhas de infraestrutura, manipulações externas de arquivos ou inconsistências legadas. Os testes não substituem backups e verificação do ambiente antes de operações destrutivas.
+A implementação foi integrada à `main` pelo Pull Request #40, com CI pré-merge e pós-merge aprovadas.
 
-A conclusão funcional planejada para o backend MVP foi validada localmente. A integração à `main` e o CI da reconciliação permanecem pendentes. O próximo foco funcional previsto é a interface do MVP, sem impedir correções ou melhorias técnicas posteriores.
+A implementação é manual e não oferece fila persistente, agendamento ou recuperação de arquivos ausentes.
+
+O modo `dry-run` pode apresentar candidatos temporários.
+
+O modo `delete` recalcula as referências e o inventário sob o lock exclusivo.
+
+Arquivos de obras restritas e installments em draft continuam protegidos quando possuem referências válidas.
+
+A cobertura existente não comprova ausência de todas as condições de corrida, falhas de infraestrutura, manipulações externas de arquivos ou inconsistências legadas.
+
+Os testes não substituem backups e verificação do ambiente antes de operações destrutivas.
+
+A conclusão dessa implementação estabeleceu a referência histórica:
+
+```text
+backend-mvp-v0.1.0
+```
+
+### Correção das respostas de segurança — validada localmente
+
+A branch:
+
+```text
+fix/security-error-responses
+```
+
+corrige a substituição indevida da resposta `403 Forbidden` por `401 Unauthorized` durante o processamento interno de falhas de acesso.
+
+A implementação preserva os mecanismos existentes de segurança e introduz tratamento explícito de acesso negado.
+
+A validação inclui:
+
+- nove novos testes de integração;
+- atualização dos seis testes existentes de autorização;
+- servidor HTTP embarcado;
+- preservação da proteção CSRF;
+- preservação da autenticação por sessão;
+- preservação das regras de autorização;
+- respostas `application/problem+json`;
+- suíte completa de 504 testes aprovados;
+- empacotamento do JAR;
+- validação operacional através de requisições HTTP reais.
+
+A tag `backend-mvp-v0.1.0` permanece inalterada.
+
+A conclusão definitiva da correção depende da integração protegida à `main` e da aprovação da CI correspondente.
+
+### Integração com o frontend
+
+O frontend do Metopa é desenvolvido em um repositório independente:
+
+[WardAndre/metopa-frontend](https://github.com/WardAndre/metopa-frontend)
+
+A branch `feature/http-client` foi integrada em 12/12/2026 pelo Pull Request #9.
+
+| Informação | Resultado |
+|------------|-----------|
+| Merge commit | `28a8fba` |
+| Testes aprovados | 146 |
+| CI pré-merge | Aprovado |
+| CI pós-merge | Aprovado |
+
+Durante a integração real, a infraestrutura HTTP do frontend evidenciou a inconsistência corrigida no backend.
+
+A próxima etapa prevista no frontend é:
+
+```text
+feature/session-authentication
+```
+
+Essa etapa deverá utilizar a referência atualizada do backend após a conclusão da correção de segurança.
+
+Os testes de autenticação do frontend deverão considerar os contratos estabelecidos pelo backend, especialmente:
+
+- obtenção de tokens CSRF;
+- manutenção de cookies;
+- autenticação por sessão;
+- login;
+- logout;
+- consulta do usuário autenticado;
+- tratamento de `401`;
+- tratamento de `403`;
+- respostas estruturadas de erro;
+- preservação do estado autenticado diante de determinadas requisições rejeitadas.
+
+As suítes de backend e frontend possuem responsabilidades complementares.
+
+Os testes de frontend não substituem os testes da cadeia de segurança do backend.
+
+Da mesma forma, os testes de backend não substituem a validação dos fluxos reais da interface.
+
+A evolução da integração poderá incluir testes de ponta a ponta envolvendo os dois componentes.
 
 ### Evoluções futuras
 
@@ -3120,7 +4363,11 @@ Também poderão ser avaliados:
 - infraestrutura de armazenamento diferente;
 - estratégias de limpeza durável;
 - maior isolamento dos testes;
-- verificações adicionais de observabilidade.
+- verificações adicionais de observabilidade;
+- testes de ponta a ponta entre frontend e backend;
+- cenários adicionais de expiração de sessão;
+- recuperação de falhas de autenticação;
+- novas verificações dos contratos HTTP.
 
 A prioridade é testar comportamentos importantes e riscos identificados, evitando adicionar testes apenas para aumentar a contagem total.
 
@@ -3129,3 +4376,4 @@ A prioridade é testar comportamentos importantes e riscos identificados, evitan
 - [README — Visão geral do projeto](../README.md)
 - [API HTTP](API.md)
 - [Arquitetura](ARCHITECTURE.md)
+- [Repositório do frontend](https://github.com/WardAndre/metopa-frontend)

@@ -6,6 +6,8 @@ A API permite gerenciar contas, autenticação, obras, installments, páginas, b
 
 Este documento descreve os contratos implementados no backend. Os exemplos utilizam identificadores UUID e dados ilustrativos.
 
+A API constitui a fronteira de integração entre o backend e o [Metopa Frontend](https://github.com/WardAndre/metopa-frontend), desenvolvido em um repositório independente.
+
 A reconciliação de arquivos órfãos é uma operação de manutenção executada por linha de comando (CLI), com o profile `reconciliation`. Não há endpoint HTTP para essa operação. As instruções de execução estão no [README](../README.md).
 
 ## Visão geral
@@ -21,6 +23,7 @@ Os endpoints utilizam o prefixo `/api`.
 A API distingue:
 
 - operações públicas de leitura;
+- operações públicas de criação de conta e autenticação;
 - operações pessoais e de criação que exigem autenticação;
 - operações sobre recursos que exigem a propriedade da obra;
 - operações administrativas de moderação que exigem `ROLE_ADMIN`.
@@ -29,9 +32,19 @@ A API distingue:
 
 O Metopa utiliza Spring Security com autenticação baseada em sessão HTTP.
 
-Após o login, a sessão é identificada pelo cookie `JSESSIONID`.
+A sessão é identificada pelo cookie `JSESSIONID`.
 
 Endpoints protegidos exigem uma sessão autenticada.
+
+O cliente deve preservar os cookies de sessão recebidos do servidor e enviá-los nas requisições subsequentes, conforme as regras de gerenciamento de cookies do cliente HTTP.
+
+A existência de um cookie `JSESSIONID` não significa necessariamente que o usuário esteja autenticado. Sessões também podem ser estabelecidas durante operações anteriores ao login, como a obtenção do token CSRF.
+
+O estado da autenticação deve ser consultado através de:
+
+```http
+GET /api/auth/me
+```
 
 As contas possuem os papéis:
 
@@ -48,15 +61,33 @@ O registro público de usuários não concede privilégios administrativos.
 
 Operações que alteram estado exigem um token CSRF válido quando protegidas pela configuração de segurança.
 
+Isso inclui operações públicas que não exigem autenticação prévia, como a criação de contas e o login.
+
 O token pode ser obtido através de:
 
 ```http
 GET /api/auth/csrf
 ```
 
-O cliente deve enviar o token nas requisições protegidas utilizando o header informado pela API.
+O cliente deve:
+
+1. obter as informações do token CSRF;
+2. preservar o contexto de sessão associado ao token;
+3. utilizar o header informado pela API;
+4. enviar o token nas requisições protegidas;
+5. obter um novo token após alterações no contexto de autenticação, antes de executar novas operações protegidas.
 
 A autenticação por sessão não substitui a proteção CSRF.
+
+Uma requisição sem token CSRF ou com token inválido pode ser rejeitada antes da avaliação das credenciais ou das demais regras de autorização.
+
+Quando a proteção CSRF rejeita uma requisição, a resposta esperada é:
+
+```http
+403 Forbidden
+```
+
+A ausência de autenticação e a rejeição de um token CSRF são condições distintas.
 
 ### Identificadores
 
@@ -80,24 +111,34 @@ Os contratos utilizam, entre outros:
 
 | Código | Significado |
 |--------|-------------|
-| `200 OK` | Consulta bem-sucedida |
+| `200 OK` | Operação bem-sucedida, incluindo consultas, login e logout |
 | `201 Created` | Recurso criado |
 | `204 No Content` | Operação concluída sem corpo de resposta |
 | `400 Bad Request` | Dados ou parâmetros inválidos |
-| `401 Unauthorized` | Autenticação necessária |
-| `403 Forbidden` | Operação não autorizada ou CSRF inválido |
+| `401 Unauthorized` | Autenticação necessária ou credenciais inválidas |
+| `403 Forbidden` | Acesso negado ou rejeição pela proteção CSRF |
 | `404 Not Found` | Recurso inexistente ou indisponível |
 | `409 Conflict` | Conflito com uma regra de negócio ou transição inválida |
 
 A indicação de possíveis respostas em cada endpoint não substitui todos os erros gerais que podem ocorrer durante o processamento HTTP.
 
+Requisições protegidas podem ser rejeitadas pelos filtros de segurança antes de serem processadas pelo controller correspondente.
+
+Em operações protegidas por CSRF, a ausência ou invalidade do token pode resultar em `403 Forbidden` mesmo quando o usuário também não está autenticado.
+
 ### Respostas de erro
 
 A aplicação utiliza respostas HTTP apropriadas para falhas de validação, autenticação, autorização e regras de negócio.
 
-Alguns conflitos são representados utilizando `ProblemDetail`, compatível com o formato Problem Details.
+Exceções de segurança tratadas pelos handlers do Spring Security utilizam respostas estruturadas com o tipo de conteúdo:
 
-Exemplo ilustrativo:
+```text
+application/problem+json
+```
+
+Alguns conflitos de domínio são representados utilizando `ProblemDetail`, compatível com o formato Problem Details.
+
+Exemplo ilustrativo de conflito de domínio:
 
 ```json
 {
@@ -110,6 +151,126 @@ Exemplo ilustrativo:
 
 O conteúdo exato depende do tratamento de exceções associado à operação.
 
+Os clientes devem considerar o status HTTP efetivamente recebido como referência principal para classificar a resposta.
+
+Os campos estruturados do corpo complementam as informações fornecidas pelo status HTTP.
+
+#### Respostas de segurança
+
+As respostas produzidas pelos handlers de segurança incluem:
+
+| Campo | Descrição |
+|-------|-----------|
+| `title` | Título resumido da falha |
+| `status` | Código HTTP correspondente |
+| `detail` | Descrição da falha |
+
+Essas respostas não exigem a presença dos campos `type` ou `instance`.
+
+Outras respostas de erro da aplicação podem apresentar campos adicionais.
+
+#### Autenticação obrigatória
+
+Uma tentativa de acesso a um recurso protegido sem autenticação pode retornar:
+
+```http
+HTTP/1.1 401 Unauthorized
+Content-Type: application/problem+json
+```
+
+```json
+{
+  "title": "Authentication required",
+  "status": 401,
+  "detail": "Authentication is required to access this resource."
+}
+```
+
+Essa resposta é produzida pelo `AuthenticationEntryPoint` quando a autenticação é necessária.
+
+Exemplo:
+
+```http
+GET /api/auth/me
+```
+
+Sem uma sessão autenticada, o endpoint retorna `401 Unauthorized`.
+
+#### Credenciais inválidas
+
+Uma tentativa de login com token CSRF válido e credenciais inválidas retorna:
+
+```http
+HTTP/1.1 401 Unauthorized
+Content-Type: application/problem+json
+```
+
+```json
+{
+  "title": "Authentication failed",
+  "status": 401,
+  "detail": "Invalid username or password."
+}
+```
+
+A mensagem não informa se o username existe nem qual credencial está incorreta.
+
+#### Acesso negado
+
+Uma requisição rejeitada pelo `AccessDeniedHandler`, incluindo falhas de proteção CSRF, retorna:
+
+```http
+HTTP/1.1 403 Forbidden
+Content-Type: application/problem+json
+```
+
+```json
+{
+  "title": "Access denied",
+  "status": 403,
+  "detail": "Access to this resource is denied."
+}
+```
+
+Essa resposta pode representar:
+
+- ausência de token CSRF;
+- token CSRF inválido;
+- ausência de autorização suficiente para acessar um recurso protegido pelo Spring Security.
+
+Regras de autorização avaliadas pelos serviços de domínio também podem retornar `403 Forbidden`, com o corpo definido pelo tratamento de exceções correspondente.
+
+Portanto, nem toda resposta `403 Forbidden` possui necessariamente o mesmo corpo.
+
+#### Diferenciação entre `401` e `403`
+
+| Cenário | Status | Título da resposta de segurança |
+|---------|--------|---------------------------------|
+| Recurso protegido sem autenticação | `401` | `Authentication required` |
+| Login com CSRF válido e credenciais inválidas | `401` | `Authentication failed` |
+| Login sem CSRF | `403` | `Access denied` |
+| Login com CSRF inválido | `403` | `Access denied` |
+| Logout sem CSRF | `403` | `Access denied` |
+| Usuário autenticado sem autoridade exigida pelo Spring Security | `403` | `Access denied` |
+
+O cliente não deve interpretar automaticamente toda resposta `403 Forbidden` como indicação de que a sessão foi encerrada.
+
+A aplicação não disponibiliza, nesse contrato, um código de erro específico para distinguir todas as causas possíveis de acesso negado.
+
+O contexto da requisição e, quando necessário, a consulta a `GET /api/auth/me` podem ser utilizados para determinar o estado atual da autenticação.
+
+#### Preservação das respostas de segurança
+
+Durante a integração real com o frontend, foi identificada uma inconsistência em que uma requisição de login sem proteção CSRF válida era inicialmente rejeitada com `403 Forbidden`, mas o processamento interno de `/error` resultava em `401 Unauthorized`.
+
+O tratamento direto implementado através de `AccessDeniedHandler` preserva o status original da rejeição.
+
+A proteção CSRF permanece habilitada.
+
+O endpoint `/error` não foi tornado publicamente acessível.
+
+As regras existentes de autenticação e autorização permanecem inalteradas.
+
 ---
 
 ## 1. Identity — Contas e autenticação
@@ -121,6 +282,14 @@ POST /api/users
 ```
 
 Cria uma conta de usuário.
+
+Não requer sessão previamente autenticada, mas exige token CSRF válido.
+
+A requisição utiliza:
+
+```text
+Content-Type: application/json
+```
 
 Exemplo:
 
@@ -153,6 +322,7 @@ Possíveis respostas:
 
 ```text
 400 → dados inválidos
+403 → token CSRF ausente ou inválido
 409 → username ou e-mail já utilizado
 ```
 
@@ -164,13 +334,49 @@ GET /api/auth/csrf
 
 Obtém as informações necessárias para o envio do token CSRF em requisições protegidas.
 
+Não requer sessão previamente autenticada.
+
+Resposta de sucesso:
+
+```http
+200 OK
+```
+
+As informações retornadas incluem:
+
+| Campo | Descrição |
+|-------|-----------|
+| `headerName` | Nome do header que deve transportar o token |
+| `token` | Valor do token CSRF |
+
+Exemplo ilustrativo dos campos necessários ao cliente:
+
+```json
+{
+  "headerName": "X-CSRF-TOKEN",
+  "token": "generated-csrf-token"
+}
+```
+
+O valor apresentado é ilustrativo. O cliente deve utilizar o token efetivamente retornado pelo servidor.
+
 O header utilizado deve corresponder ao informado pela API.
+
+O cliente não deve assumir que um token obtido em uma sessão permanece válido em outra.
+
+Após o login ou logout, um novo token deve ser obtido quando necessário para operações protegidas subsequentes.
+
+A obtenção do token CSRF não autentica o usuário.
 
 ### 1.3. Login
 
 ```http
 POST /api/auth/login
 ```
+
+Não requer sessão previamente autenticada.
+
+Requer token CSRF válido.
 
 A requisição utiliza:
 
@@ -180,16 +386,73 @@ Content-Type: application/x-www-form-urlencoded
 
 Campos:
 
+| Campo | Descrição |
+|-------|-----------|
+| `username` | Nome de usuário |
+| `password` | Senha da conta |
+
+Exemplo ilustrativo do corpo:
+
 ```text
-username
-password
+username=reader&password=StrongPassword123%21
 ```
 
-Após autenticação bem-sucedida, o servidor estabelece uma sessão HTTP identificada pelo cookie `JSESSIONID`.
+O token CSRF deve ser enviado através do header informado por `GET /api/auth/csrf`, preservando o contexto de sessão correspondente.
+
+Após autenticação bem-sucedida, o servidor estabelece o contexto de segurança autenticado associado à sessão HTTP identificada pelo cookie `JSESSIONID`.
+
+O identificador da sessão pode ser atualizado durante o login. O cliente deve aceitar os cookies retornados pelo servidor, sem assumir que o identificador anterior permanecerá válido.
+
+As autoridades de acesso utilizadas pelo Spring Security são derivadas do papel associado à conta autenticada.
+
+Resposta de sucesso:
+
+```http
+200 OK
+```
+
+O sucesso do login não depende de um corpo JSON contendo os dados do usuário.
+
+Para obter os dados da identidade autenticada, utilize:
+
+```http
+GET /api/auth/me
+```
+
+Possíveis respostas:
+
+```text
+401 → credenciais inválidas, quando a validação CSRF é bem-sucedida
+403 → token CSRF ausente ou inválido
+```
+
+Exemplo de falha de autenticação:
+
+```json
+{
+  "title": "Authentication failed",
+  "status": 401,
+  "detail": "Invalid username or password."
+}
+```
+
+Exemplo de falha de proteção CSRF:
+
+```json
+{
+  "title": "Access denied",
+  "status": 403,
+  "detail": "Access to this resource is denied."
+}
+```
 
 As mensagens de falha de autenticação não revelam se determinado username existe.
 
-As autoridades de acesso utilizadas pelo Spring Security são derivadas do papel associado à conta autenticada.
+Uma tentativa de login rejeitada pela proteção CSRF não estabelece autenticação bem-sucedida.
+
+Quando o token CSRF está ausente ou é inválido, as credenciais podem não chegar a ser avaliadas.
+
+O cliente deve obter um novo token CSRF após a autenticação bem-sucedida, antes de executar outra operação protegida.
 
 ### 1.4. Consultar usuário autenticado
 
@@ -199,7 +462,15 @@ GET /api/auth/me
 
 Requer sessão autenticada.
 
-Exemplo de resposta:
+Permite consultar a identidade associada à sessão atual.
+
+Resposta de sucesso:
+
+```http
+200 OK
+```
+
+Exemplo:
 
 ```json
 {
@@ -213,15 +484,119 @@ Possível resposta:
 401 → usuário não autenticado
 ```
 
+Exemplo de resposta para uma consulta sem autenticação:
+
+```json
+{
+  "title": "Authentication required",
+  "status": 401,
+  "detail": "Authentication is required to access this resource."
+}
+```
+
+O cliente deve utilizar esse endpoint para verificar o estado efetivo da autenticação.
+
+A presença de `JSESSIONID` não substitui essa verificação.
+
 ### 1.5. Logout
 
 ```http
 POST /api/auth/logout
 ```
 
-Requer sessão autenticada.
+Encerra a sessão autenticada atual.
 
-O logout invalida a sessão atual.
+Requer token CSRF válido.
+
+O logout bem-sucedido invalida a sessão atual e encerra o contexto de autenticação.
+
+Resposta de sucesso:
+
+```http
+200 OK
+```
+
+O cliente não deve depender de um corpo JSON para identificar o sucesso da operação.
+
+Uma consulta subsequente ao usuário autenticado:
+
+```http
+GET /api/auth/me
+```
+
+Retorna:
+
+```http
+401 Unauthorized
+```
+
+Enquanto não houver uma nova autenticação bem-sucedida.
+
+Uma tentativa de logout sem token CSRF válido retorna:
+
+```http
+403 Forbidden
+```
+
+```json
+{
+  "title": "Access denied",
+  "status": 403,
+  "detail": "Access to this resource is denied."
+}
+```
+
+A rejeição da requisição de logout pela proteção CSRF não invalida, por si só, uma sessão autenticada existente.
+
+Portanto, o cliente não deve assumir que um logout rejeitado com `403 Forbidden` encerrou a sessão.
+
+Após o logout bem-sucedido, o cliente deve descartar o token CSRF anteriormente associado ao contexto autenticado e obter um novo token antes da próxima operação protegida.
+
+### 1.6. Fluxo de integração da autenticação
+
+O fluxo esperado de integração é:
+
+```text
+GET /api/auth/csrf
+        ↓
+Obter token e preservar cookies
+        ↓
+POST /api/auth/login
+        ↓
+200 OK
+        ↓
+GET /api/auth/me
+        ↓
+200 OK
+        ↓
+GET /api/auth/csrf
+        ↓
+Obter token para o contexto autenticado
+        ↓
+Operações autenticadas
+        ↓
+POST /api/auth/logout
+        ↓
+200 OK
+        ↓
+GET /api/auth/me
+        ↓
+401 Unauthorized
+```
+
+O cliente é responsável por:
+
+- preservar corretamente os cookies de sessão;
+- utilizar o formato de requisição esperado por cada endpoint;
+- obter e enviar o token CSRF nas operações protegidas;
+- atualizar o token após mudanças no contexto de autenticação;
+- diferenciar falhas de autenticação e acesso negado;
+- não assumir que uma operação rejeitada foi concluída;
+- tratar respostas de sucesso sem corpo quando aplicável.
+
+O backend permanece responsável pela validação efetiva da autenticação, da autorização e da proteção CSRF.
+
+A interface do frontend não substitui essas verificações.
 
 ---
 
@@ -354,7 +729,7 @@ Possíveis respostas:
 ```text
 400 → metadados inválidos
 401 → usuário não autenticado
-403 → CSRF inválido ou usuário não é proprietário
+403 → CSRF ausente, inválido ou usuário não é proprietário
 404 → obra não encontrada
 ```
 
@@ -393,7 +768,7 @@ A listagem pode incluir:
 - obras com apenas installments `DRAFT`;
 - obras com conteúdo publicado.
 
-A consulta administrativa do criador é independente da descoberta pública.
+A consulta de gerenciamento do criador é independente da descoberta pública.
 
 Uma restrição de visibilidade impede o acesso público, mas não exclui o registro da obra do catálogo.
 
@@ -514,7 +889,7 @@ Possíveis respostas:
 
 ```text
 401 → usuário não autenticado
-403 → CSRF inválido ou usuário não é proprietário
+403 → CSRF ausente, inválido ou usuário não é proprietário
 404 → obra não encontrada
 ```
 
@@ -558,7 +933,7 @@ Possíveis respostas:
 
 ```text
 401 → usuário não autenticado
-403 → CSRF inválido ou usuário não é proprietário
+403 → CSRF ausente, inválido ou usuário não é proprietário
 404 → obra não encontrada
 ```
 
@@ -567,7 +942,7 @@ A remoção da capa não exclui a obra, seus metadados, installments ou páginas
 Após uma remoção confirmada:
 
 - `hasCover` passa a ser `false`;
-- a leitura administrativa da capa deixa de disponibilizar o arquivo;
+- a leitura da capa pelo criador deixa de disponibilizar o arquivo;
 - a leitura pública da capa deixa de disponibilizar o arquivo;
 - `coverUrl` passa a ser `null` nas representações públicas.
 
@@ -585,7 +960,7 @@ Requer sessão autenticada.
 
 Retorna diretamente o conteúdo binário da capa quando o usuário é proprietário da obra.
 
-A leitura administrativa independe da existência de conteúdo publicado.
+A leitura pelo criador independe da existência de conteúdo publicado.
 
 A propriedade da obra é validada antes do acesso ao armazenamento binário.
 
@@ -689,16 +1064,16 @@ Possíveis respostas:
 
 ```text
 401 → usuário não autenticado
-403 → CSRF inválido ou usuário não é proprietário
+403 → CSRF ausente, inválido ou usuário não é proprietário
 404 → obra não encontrada
 409 → obra possui installments DRAFT ou PUBLISHED
 ```
 
 Quando a obra possui installments, a aplicação retorna `409 Conflict` com `ProblemDetail`.
 
-A operação não é idempotente em termos de resposta HTTP.
+A operação não retorna necessariamente o mesmo status HTTP quando repetida.
 
-Após uma exclusão bem-sucedida, uma nova tentativa com o mesmo `workId` retorna `404 Not Found`.
+Após uma exclusão bem-sucedida, uma nova tentativa com o mesmo `workId` retorna `404 Not Found`, sem produzir um novo efeito sobre a obra já removida.
 
 A exclusão da obra e a criação de installments utilizam bloqueio pessimista sobre a mesma entidade `Work`.
 
@@ -794,7 +1169,7 @@ Possíveis respostas:
 404 → obra não encontrada
 ```
 
-A consulta administrativa inclui drafts, diferentemente da leitura pública.
+A consulta de gerenciamento do criador inclui drafts, diferentemente da leitura pública.
 
 ### 3.3. Consultar installment para o criador
 
@@ -804,7 +1179,7 @@ GET /api/me/installments/{installmentId}
 
 Requer sessão autenticada.
 
-Permite consultar installments `DRAFT` e `PUBLISHED`, incluindo suas páginas.
+Permite ao proprietário consultar installments `DRAFT` e `PUBLISHED`, incluindo suas páginas.
 
 Exemplo:
 
@@ -889,7 +1264,7 @@ Possíveis respostas:
 ```text
 400 → campos inválidos
 401 → usuário não autenticado
-403 → CSRF inválido ou usuário não é proprietário
+403 → CSRF ausente, inválido ou usuário não é proprietário
 404 → installment não encontrado
 409 → combinação de tipo e número duplicada
 409 → installment já publicado
@@ -928,7 +1303,7 @@ Possíveis respostas:
 
 ```text
 401 → usuário não autenticado
-403 → CSRF inválido ou usuário não é proprietário
+403 → CSRF ausente, inválido ou usuário não é proprietário
 404 → installment não encontrado
 409 → installment publicado
 ```
@@ -1083,7 +1458,7 @@ Possíveis respostas:
 
 ```text
 401 → usuário não autenticado
-403 → CSRF inválido ou usuário não é proprietário
+403 → CSRF ausente, inválido ou usuário não é proprietário
 404 → installment ou página não encontrada
 409 → installment já publicado
 ```
@@ -1145,7 +1520,7 @@ Possíveis respostas:
 ```text
 400 → JSON ou ordem inválida
 401 → usuário não autenticado
-403 → CSRF inválido ou usuário não é proprietário
+403 → CSRF ausente, inválido ou usuário não é proprietário
 404 → installment não encontrado
 409 → installment publicado
 ```
@@ -1304,7 +1679,7 @@ Parâmetros disponíveis:
 |-----------|------|--------|-----------|
 | `title` | String | Sem filtro | Busca parcial pelo título |
 | `genre` | Enum | Sem filtro | Gênero da obra |
-| `page` | Integer | `0` | Página solicitada |
+| `page` | Integer | `0` | Página solicitada, começando em zero |
 | `size` | Integer | `20` | Quantidade de resultados por página |
 
 O tamanho permitido é de 1 a 50 resultados por página.
@@ -1362,6 +1737,12 @@ A resposta possui:
 Uma página sem resultados apresenta `content` vazio.
 
 A contagem considera os filtros de título, gênero e visibilidade antes da paginação.
+
+Parâmetros de paginação inválidos retornam:
+
+```http
+400 Bad Request
+```
 
 ### 5.3. Filtrar obras por gênero
 
@@ -1542,6 +1923,7 @@ Possíveis respostas:
 
 ```text
 401 → usuário não autenticado
+403 → token CSRF ausente ou inválido
 404 → obra não disponível para biblioteca
 409 → obra já presente na biblioteca
 ```
@@ -1866,7 +2248,7 @@ Possíveis respostas:
 ```text
 400 → justificativa inválida
 401 → usuário não autenticado
-403 → usuário sem ROLE_ADMIN ou CSRF inválido
+403 → usuário sem ROLE_ADMIN ou CSRF ausente ou inválido
 404 → denúncia não encontrada
 409 → denúncia não está em OPEN
 ```
@@ -1951,7 +2333,7 @@ Possíveis respostas:
 ```text
 400 → decisão ou justificativa inválida
 401 → usuário não autenticado
-403 → usuário sem ROLE_ADMIN ou CSRF inválido
+403 → usuário sem ROLE_ADMIN ou CSRF ausente ou inválido
 404 → denúncia não encontrada
 409 → transição inválida
 409 → obra já restrita
@@ -1998,7 +2380,7 @@ Possíveis respostas:
 ```text
 400 → justificativa inválida
 401 → usuário não autenticado
-403 → usuário sem ROLE_ADMIN ou CSRF inválido
+403 → usuário sem ROLE_ADMIN ou CSRF ausente ou inválido
 404 → denúncia não encontrada
 409 → denúncia incompatível com restauração
 409 → obra já pública
@@ -2090,6 +2472,10 @@ GET  /api/installments/{installmentId}
 GET  /api/pages/{pageId}/content
 ```
 
+A dispensa de autenticação não representa uma dispensa da proteção CSRF.
+
+As operações públicas de criação de conta e login continuam sujeitas à validação do token CSRF.
+
 A leitura pública depende do estado de publicação e da visibilidade da obra.
 
 ### Endpoints autenticados
@@ -2131,7 +2517,11 @@ PUT    /api/reading/progress/pages/{pageId}
 POST   /api/works/{workId}/reports
 ```
 
-Essas operações exigem autenticação e podem possuir regras adicionais de propriedade.
+Essas operações correspondem aos fluxos autenticados da aplicação e podem possuir regras adicionais de propriedade.
+
+O logout corresponde ao encerramento do contexto de autenticação atual e permanece sujeito ao tratamento específico do Spring Security.
+
+Requisições que alteram estado exigem token CSRF válido.
 
 ### Endpoints administrativos
 
@@ -2149,9 +2539,105 @@ Esses endpoints exigem `ROLE_ADMIN`.
 
 Usuários regulares não podem executar operações administrativas de moderação.
 
+Operações administrativas que alteram estado também exigem token CSRF válido.
+
+### Tratamento das respostas de segurança
+
+O tratamento de segurança HTTP é configurado pelo módulo `identity`, através de `WebSecurityConfiguration`.
+
+As respostas são produzidas por handlers específicos do Spring Security.
+
+| Componente | Responsabilidade |
+|------------|------------------|
+| `AuthenticationEntryPoint` | Responder a situações que exigem autenticação |
+| Authentication failure handler | Responder a tentativas de login com credenciais inválidas |
+| `AccessDeniedHandler` | Responder a rejeições de acesso, incluindo falhas CSRF |
+| Authentication success handler | Confirmar autenticação bem-sucedida |
+| Logout success handler | Confirmar encerramento da sessão |
+
+As falhas tratadas por esses handlers utilizam `application/problem+json`.
+
+O formato das respostas de segurança não implica que todas as demais exceções da aplicação utilizem exatamente os mesmos campos ou mensagens.
+
+#### Tratamento direto de acesso negado
+
+O `AccessDeniedHandler` escreve diretamente a resposta HTTP de acesso negado através do mecanismo compartilhado `writeProblem`.
+
+A resposta contém:
+
+- status HTTP `403`;
+- tipo de conteúdo `application/problem+json`;
+- título `Access denied`;
+- detalhe genérico da rejeição.
+
+Esse tratamento evita a utilização de `sendError` no fluxo tratado pelo handler, preservando o status original.
+
+Antes da correção, uma rejeição CSRF podia provocar um processamento interno de `/error` que resultava em uma resposta `401 Unauthorized`.
+
+Após a correção, a resposta `403 Forbidden` é produzida diretamente, sem o processamento secundário que alterava indevidamente o status HTTP.
+
+A configuração preserva:
+
+- autenticação baseada em sessão;
+- proteção CSRF;
+- endpoints públicos existentes;
+- endpoints protegidos existentes;
+- autorização administrativa;
+- autorização baseada em propriedade;
+- configuração de login;
+- configuração de logout.
+
+A correção não introduz uma autorização pública para `/error` nem uma permissão global para dispatches de erro.
+
+### Ordem de processamento das verificações
+
+As verificações da proteção CSRF, autenticação, autorização e regras de domínio são responsabilidades distintas.
+
+Uma requisição pode ser rejeitada antes de chegar ao controller.
+
+Por exemplo:
+
+```text
+POST /api/auth/login
+        ↓
+Token CSRF ausente ou inválido
+        ↓
+403 Forbidden
+```
+
+Nesse cenário, as credenciais não precisam ser avaliadas.
+
+Quando a proteção CSRF é satisfeita:
+
+```text
+POST /api/auth/login
+        ↓
+Token CSRF válido
+        ↓
+Validação das credenciais
+        ↓
+Credenciais inválidas
+        ↓
+401 Unauthorized
+```
+
+Para um recurso protegido cuja requisição não é anteriormente rejeitada por outro mecanismo de segurança:
+
+```text
+GET /api/auth/me
+        ↓
+Ausência de autenticação
+        ↓
+401 Unauthorized
+```
+
+Essas diferenças fazem parte do contrato observado da API.
+
+O cliente não deve assumir que a ausência de autenticação sempre terá precedência sobre outras rejeições de segurança.
+
 ### Propriedade da obra
 
-Operações administrativas do criador sobre obras, installments, páginas e capas validam a propriedade da obra.
+Operações de gerenciamento do criador sobre obras, installments, páginas e capas validam a propriedade da obra.
 
 O `ownerId` não é recebido diretamente pelo cliente.
 
@@ -2159,7 +2645,9 @@ A remoção de capas verifica a propriedade antes de modificar a entidade ou reg
 
 A exclusão de uma obra verifica a propriedade antes de consultar a existência de installments.
 
-Obras com qualquer installment são preservadas, e a operação retorna `409 Conflict`.
+Obras com qualquer installment são preservadas, e a operação retorna `409 Conflict` quando a exclusão é solicitada por seu proprietário.
+
+As regras de propriedade são independentes da validação inicial de autenticação e da proteção CSRF.
 
 ### Estados de publicação
 
@@ -2200,6 +2688,10 @@ A restauração administrativa altera a visibilidade para `PUBLIC`, sem modifica
 O Spring Security diferencia os papéis `USER` e `ADMIN`.
 
 Os endpoints `/api/admin/**` são protegidos por `ROLE_ADMIN`.
+
+Uma requisição anônima a um endpoint administrativo pode retornar `401 Unauthorized` quando não for anteriormente rejeitada pela proteção CSRF.
+
+Um usuário autenticado sem a autoridade administrativa necessária recebe `403 Forbidden`.
 
 As regras de propriedade das obras continuam sendo aplicadas aos endpoints de gerenciamento do criador.
 
@@ -2260,13 +2752,27 @@ Falhas abruptas da aplicação ou erros durante a limpeza física podem produzir
 
 Para tratar arquivos órfãos, o backend disponibiliza uma operação de reconciliação via CLI, independente da API HTTP.
 
-A reconciliação considera somente arquivos regulares com chaves de armazenamento gerenciadas. O inventário é comparado com todas as referências persistidas de capas e páginas, inclusive as de obras `RESTRICTED` e installments `DRAFT`. A ausência de publicação ou de visibilidade pública não torna um arquivo órfão.
+A reconciliação considera somente arquivos regulares com chaves de armazenamento gerenciadas.
 
-Os uploads de capas e páginas adquirem um advisory lock compartilhado antes da gravação física. No modo `delete`, a reconciliação adquire o lock exclusivo correspondente, na mesma base de dados, antes de recalcular os candidatos e processar as exclusões. Os locks são vinculados às transações PostgreSQL e complementam os bloqueios pessimistas das entidades.
+O inventário é comparado com todas as referências persistidas de capas e páginas, inclusive as de obras `RESTRICTED` e installments `DRAFT`.
 
-O modo `dry-run` é o padrão e não exclui arquivos. Como a simulação não adquire o lock exclusivo, seus resultados podem incluir arquivos de uploads ainda não confirmados. O modo `delete` recalcula os candidatos sob o lock exclusivo; não reutiliza o resultado de uma simulação anterior.
+A ausência de publicação ou de visibilidade pública não torna um arquivo órfão.
 
-A reconciliação não modifica os contratos HTTP, não exclui registros de obras ou páginas e não recupera arquivos referenciados que estejam ausentes do filesystem. Seu uso exige que o banco de dados e o diretório de armazenamento correspondam ao mesmo ambiente e que os processos responsáveis pelos uploads respeitem o protocolo de locks.
+Os uploads de capas e páginas adquirem um advisory lock compartilhado antes da gravação física.
+
+No modo `delete`, a reconciliação adquire o lock exclusivo correspondente, na mesma base de dados, antes de recalcular os candidatos e processar as exclusões.
+
+Os locks são vinculados às transações PostgreSQL e complementam os bloqueios pessimistas das entidades.
+
+O modo `dry-run` é o padrão e não exclui arquivos.
+
+Como a simulação não adquire o lock exclusivo, seus resultados podem incluir arquivos de uploads ainda não confirmados.
+
+O modo `delete` recalcula os candidatos sob o lock exclusivo. Não reutiliza o resultado de uma simulação anterior.
+
+A reconciliação não modifica os contratos HTTP, não exclui registros de obras ou páginas e não recupera arquivos referenciados que estejam ausentes do filesystem.
+
+Seu uso exige que o banco de dados e o diretório de armazenamento correspondam ao mesmo ambiente e que os processos responsáveis pelos uploads respeitem o protocolo de locks.
 
 Para instruções operacionais e detalhes sobre consistência, segurança e limitações, consulte o [README](../README.md) e a [Arquitetura](ARCHITECTURE.md).
 
@@ -2287,6 +2793,116 @@ A aplicação permanece responsável pelas regras de domínio, autenticação e 
 
 O PostgreSQL complementa essas validações garantindo a integridade dos registros.
 
+A correção das respostas HTTP de segurança não introduz novas migrations ou alterações nas constraints existentes.
+
+---
+
+## 10. Integração com o frontend
+
+O frontend do Metopa utiliza a API HTTP como fronteira de comunicação com o backend.
+
+Os repositórios possuem arquitetura, documentação, testes automatizados e ciclos de desenvolvimento independentes.
+
+A integração deve respeitar os contratos implementados pelo backend.
+
+### Gerenciamento de sessão
+
+A autenticação utiliza o cookie de sessão gerenciado pelo servidor.
+
+O cliente deve permitir o gerenciamento apropriado dos cookies HTTP.
+
+O cookie de sessão não deve ser tratado como um token de autenticação a ser extraído e armazenado manualmente pela aplicação frontend.
+
+A identidade autenticada deve ser consultada através de:
+
+```http
+GET /api/auth/me
+```
+
+### Gerenciamento de CSRF
+
+O cliente deve obter o token através de:
+
+```http
+GET /api/auth/csrf
+```
+
+O token e o header retornados devem ser utilizados nas requisições protegidas.
+
+Após alterações no contexto de autenticação, o cliente deve obter um novo token antes de executar outras operações protegidas.
+
+A proteção CSRF permanece habilitada independentemente da existência de uma infraestrutura compartilhada de comunicação HTTP no frontend.
+
+### Formatos de requisição e resposta
+
+A API utiliza diferentes formatos conforme a operação:
+
+| Operação | Formato |
+|----------|---------|
+| Criação e atualização de recursos | `application/json`, quando aplicável |
+| Login | `application/x-www-form-urlencoded` |
+| Upload de capas e páginas | `multipart/form-data` |
+| Consulta de conteúdo binário | `Content-Type` correspondente ao arquivo |
+| Falhas tratadas pelos handlers de segurança | `application/problem+json` |
+
+O cliente deve respeitar o formato esperado pelo endpoint.
+
+Respostas `200 OK` não possuem necessariamente um corpo JSON.
+
+Respostas `204 No Content` não possuem corpo.
+
+O processamento de respostas deve considerar o status HTTP e o tipo de conteúdo efetivamente recebido.
+
+### Tratamento de falhas de autenticação e autorização
+
+O cliente deve diferenciar:
+
+- respostas `401 Unauthorized` relacionadas à ausência de autenticação;
+- respostas `401 Unauthorized` relacionadas a credenciais inválidas;
+- respostas `403 Forbidden` relacionadas a falhas de proteção CSRF;
+- respostas `403 Forbidden` relacionadas à ausência de autorização suficiente;
+- conflitos e erros relacionados às regras de domínio.
+
+O tratamento deve considerar o contexto da operação.
+
+Uma resposta `401 Unauthorized` durante uma tentativa de login não possui necessariamente o mesmo significado funcional de uma resposta `401 Unauthorized` durante a consulta a um recurso protegido.
+
+Uma resposta `403 Forbidden` não deve provocar automaticamente o descarte de uma sessão autenticada.
+
+Quando necessário, o cliente pode consultar `GET /api/auth/me` para determinar o estado atual da autenticação.
+
+O contrato atual não diferencia todas as causas de acesso negado através de códigos de erro específicos.
+
+Por esse motivo, o cliente não deve assumir que toda resposta `403 Forbidden` corresponde a uma falha CSRF.
+
+A repetição de operações rejeitadas deve considerar a causa da falha e a segurança da operação, sem depender de tentativas automáticas ilimitadas.
+
+### Validação dos contratos de segurança
+
+Os contratos de segurança foram validados através de testes automatizados utilizando um servidor HTTP real e pela execução direta do JAR do backend.
+
+A validação operacional utilizou PostgreSQL real, banco de testes isolado e requisições HTTP realizadas com `curl`.
+
+Os cenários manualmente verificados incluíram:
+
+| Requisição | Resposta esperada | Resposta obtida |
+|------------|-------------------|-----------------|
+| `GET /api/auth/me` sem autenticação | `401` | `401` |
+| `POST /api/auth/login` sem CSRF | `403` | `403` |
+| `GET /error` sem autenticação | `401` | `401` |
+
+As respostas apresentaram o formato estruturado esperado.
+
+A correção preserva a rejeição original de acesso negado sem tornar `/error` publicamente acessível.
+
+Os testes automatizados também cobrem credenciais inválidas, token CSRF inválido, autenticação bem-sucedida, encerramento de sessão, preservação da sessão após logout rejeitado e acesso aos endpoints públicos.
+
+A estratégia detalhada de validação está documentada em [Testes](TESTING.md).
+
+A implementação da interface e dos fluxos de autenticação do frontend é desenvolvida em seu próprio repositório.
+
+Este documento estabelece os contratos do backend, sem pressupor que todos os fluxos correspondentes da interface já estejam implementados.
+
 ---
 
 ## Documentação relacionada
@@ -2294,3 +2910,4 @@ O PostgreSQL complementa essas validações garantindo a integridade dos registr
 - [Visão geral do projeto](../README.md)
 - [Arquitetura](ARCHITECTURE.md)
 - [Testes](TESTING.md)
+- [Repositório do frontend](https://github.com/WardAndre/metopa-frontend)

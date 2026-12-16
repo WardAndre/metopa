@@ -76,6 +76,15 @@ class WebSecurityConfiguration {
                                                 "Authentication is required to access this resource."
                                         )
                         )
+                        .accessDeniedHandler(
+                                (request, response, accessDeniedException) ->
+                                        writeProblem(
+                                                response,
+                                                HttpStatus.FORBIDDEN,
+                                                "Access denied",
+                                                "Access to this resource is denied."
+                                        )
+                        )
                 )
 
                 .formLogin(form -> form
