@@ -1,6 +1,6 @@
 # Metopa — Arquitetura
 
-Documentação da arquitetura do backend do Metopa, incluindo organização modular, responsabilidades dos módulos, comunicação entre domínios, persistência, descoberta pública, moderação administrativa, segurança, concorrência, consistência entre PostgreSQL e filesystem e reconciliação de arquivos órfãos.
+Documentação da arquitetura do backend do Metopa, incluindo organização modular, responsabilidades dos módulos, comunicação entre domínios, persistência, descoberta pública, moderação administrativa, segurança, concorrência, consistência entre PostgreSQL e filesystem, reconciliação de arquivos órfãos e integração com o frontend.
 
 O documento descreve as decisões adotadas durante o desenvolvimento do MVP, as garantias oferecidas pela implementação atual e suas limitações conhecidas.
 
@@ -8,7 +8,7 @@ O documento descreve as decisões adotadas durante o desenvolvimento do MVP, as 
 
 O Metopa é uma plataforma para publicação, descoberta e leitura de quadrinhos, mangás, graphic novels, webtoons e outros formatos de narrativa visual.
 
-O backend é implementado em Java 25 com Spring Boot 4.1.1 e Spring Modulith.
+O backend é implementado em Java 25 com Spring Boot 4.1.1 e Spring Modulith 2.1.1.
 
 A arquitetura utiliza um **monólito modular**: uma única aplicação executável, organizada em módulos com responsabilidades e fronteiras explícitas.
 
@@ -19,9 +19,9 @@ A infraestrutura do MVP é executada localmente, sem dependência obrigatória d
 | Componente | Tecnologia | Responsabilidade |
 |------------|------------|------------------|
 | Aplicação | Java 25 / Spring Boot 4.1.1 | Execução do backend |
-| Modularidade | Spring Modulith | Organização e verificação das fronteiras entre módulos |
+| Modularidade | Spring Modulith 2.1.1 | Organização e verificação das fronteiras entre módulos |
 | HTTP | Spring Web MVC | Exposição dos endpoints |
-| Segurança | Spring Security | Sessões, autenticação, autorização por papéis e CSRF |
+| Segurança | Spring Security | Sessões, autenticação, autorização, CSRF e respostas de segurança |
 | Validação | Bean Validation | Validação dos contratos de entrada |
 | Persistência | Spring Data JPA / Hibernate | Mapeamento e acesso aos dados relacionais |
 | Banco de dados | PostgreSQL 18.6 | Persistência, integridade e consultas públicas |
@@ -33,7 +33,40 @@ A infraestrutura do MVP é executada localmente, sem dependência obrigatória d
 
 O backend inclui os domínios de identidade, catálogo, publicação, biblioteca, leitura, armazenamento binário, moderação administrativa e reconciliação de arquivos órfãos.
 
-O MVP prioriza a implementação e a validação do backend antes do desenvolvimento da interface.
+O escopo funcional planejado para o backend MVP foi concluído e integrado à branch `main` em 28 de novembro de 2026.
+
+A conclusão dessa etapa está registrada pela tag anotada:
+
+```text
+backend-mvp-v0.1.0
+```
+
+A tag referencia o commit `4bfc47e`, correspondente ao merge do Pull Request #40.
+
+O marco possui 495 testes automatizados aprovados.
+
+A evolução posterior do backend inclui ajustes identificados durante a implementação e integração real do frontend.
+
+A correção das respostas HTTP de segurança, desenvolvida na branch `fix/security-error-responses`, possui validação local completa com 504 testes aprovados.
+
+Essa correção não altera a estrutura modular, o modelo de persistência ou os mecanismos existentes de autenticação e autorização.
+
+### Organização dos repositórios
+
+O Metopa utiliza uma organização baseada em repositórios independentes:
+
+| Repositório | Responsabilidade |
+|-------------|------------------|
+| [metopa](https://github.com/WardAndre/metopa) | Backend, regras de negócio, persistência, segurança e API HTTP |
+| [metopa-frontend](https://github.com/WardAndre/metopa-frontend) | Interface, navegação e integração com a API |
+
+O frontend utiliza React, TypeScript e Vite, com arquitetura SPA baseada em renderização no cliente.
+
+A API HTTP constitui a fronteira entre as aplicações.
+
+Os repositórios possuem documentação, testes, integração contínua e ciclos de versionamento independentes.
+
+A separação dos repositórios não modifica a decisão de implementar o backend como um monólito modular.
 
 ## 2. Decisão arquitetural: monólito modular
 
@@ -42,7 +75,7 @@ O Metopa utiliza Spring Modulith para manter os domínios organizados dentro de 
 Essa escolha permite:
 
 - desenvolver o MVP sem infraestrutura distribuída;
-- manter uma única aplicação para execução e deployment;
+- manter uma única aplicação de backend para execução e deployment;
 - estabelecer responsabilidades claras entre módulos;
 - reduzir o acoplamento entre domínios;
 - realizar testes de integração sem introduzir comunicação entre serviços;
@@ -53,15 +86,34 @@ O uso de um monólito modular não elimina a necessidade de definir fronteiras a
 
 As dependências entre módulos Java são verificadas por testes utilizando Spring Modulith.
 
-O projeto mantém `spring-modulith-starter-core`, `spring-modulith-runtime` e `spring-modulith-starter-test`. O `spring-modulith-starter-jpa` foi removido porque a aplicação não utiliza o registro persistente de publicação de eventos do Modulith. Sua configuração introduzia uma dependência de uma tabela de eventos inexistente (`event_publication`), observada durante o encerramento do CLI.
+O projeto mantém:
 
-Essa decisão não remove a persistência de domínio baseada em Spring Data JPA / Hibernate nem a verificação das fronteiras modulares. Caso o projeto passe a depender de publicação durável de eventos, a configuração e as migrations necessárias deverão ser avaliadas explicitamente.
+```text
+spring-modulith-starter-core
+spring-modulith-runtime
+spring-modulith-starter-test
+```
+
+O `spring-modulith-starter-jpa` foi removido porque a aplicação não utiliza o registro persistente de publicação de eventos do Modulith.
+
+Sua configuração introduzia uma dependência de uma tabela de eventos inexistente (`event_publication`), observada durante o encerramento do CLI.
+
+Essa decisão não remove a persistência de domínio baseada em Spring Data JPA / Hibernate nem a verificação das fronteiras modulares.
+
+Caso o projeto passe a depender de publicação durável de eventos, a configuração e as migrations necessárias deverão ser avaliadas explicitamente.
 
 ### Por que não microsserviços?
 
 Nesta fase, não existem requisitos demonstrados que justifiquem a complexidade operacional de múltiplos serviços independentes.
 
-Microsserviços acrescentariam preocupações como comunicação distribuída, observabilidade, deployment individual, consistência eventual e infraestrutura adicional.
+Microsserviços acrescentariam preocupações como:
+
+- comunicação distribuída;
+- observabilidade;
+- deployment individual;
+- consistência eventual;
+- tolerância a falhas distribuídas;
+- infraestrutura adicional.
 
 O monólito modular permite priorizar as regras de negócio e a estabilidade do MVP.
 
@@ -82,6 +134,23 @@ Por exemplo, a resolução administrativa de uma denúncia pode envolver:
 Quando essas operações participam da mesma transação, uma falha pode provocar o rollback das alterações relacionais.
 
 Essa garantia não se estende automaticamente ao filesystem, que utiliza mecanismos específicos de compensação.
+
+### Fronteira HTTP
+
+A API HTTP constitui a camada de entrada das operações realizadas pelo frontend e por outros clientes.
+
+As responsabilidades dessa camada incluem:
+
+- interpretação das requisições;
+- validação dos contratos de entrada;
+- identificação do usuário autenticado;
+- aplicação dos mecanismos de segurança;
+- encaminhamento das operações aos serviços responsáveis;
+- representação dos resultados através de respostas HTTP.
+
+As regras de negócio permanecem nos respectivos módulos.
+
+O frontend não acessa diretamente repositories, entidades JPA, banco de dados ou caminhos físicos do armazenamento.
 
 ## 3. Organização modular
 
@@ -118,8 +187,11 @@ Principais funcionalidades:
 - consulta do usuário autenticado;
 - integração com Spring Security;
 - proteção CSRF;
+- disponibilização do token CSRF;
 - definição dos papéis `USER` e `ADMIN`;
-- disponibilização das autoridades de acesso ao Spring Security.
+- disponibilização das autoridades de acesso ao Spring Security;
+- configuração das regras de acesso HTTP;
+- tratamento estruturado das falhas de autenticação e autorização.
 
 O domínio utiliza `AccountRole` para representar os papéis de uma conta.
 
@@ -135,6 +207,54 @@ O cliente não deve fornecer diretamente o identificador do administrador respon
 
 As regras de autenticação não devem ser duplicadas nos módulos de catálogo, publicação, biblioteca ou moderação.
 
+#### Organização da segurança
+
+Os componentes de segurança estão distribuídos principalmente entre:
+
+```text
+identity
+├── internal
+│   ├── AccountRole
+│   ├── IdentityUserDetailsService
+│   ├── SecurityConfiguration
+│   ├── UserAccount
+│   └── UserAccountRepository
+└── web
+    ├── AuthenticationController
+    ├── CsrfController
+    └── WebSecurityConfiguration
+```
+
+`SecurityConfiguration` disponibiliza os componentes necessários à autenticação, incluindo `PasswordEncoder` e `AuthenticationProvider`.
+
+`IdentityUserDetailsService` fornece ao Spring Security as informações necessárias sobre a conta autenticada.
+
+`WebSecurityConfiguration` configura a cadeia de filtros HTTP, as regras de acesso e os handlers das respostas de segurança.
+
+`AuthenticationController` disponibiliza a consulta da identidade autenticada.
+
+`CsrfController` disponibiliza as informações necessárias ao envio do token CSRF.
+
+O processamento de login e logout utiliza os mecanismos do Spring Security.
+
+A configuração HTTP é condicionada à execução web servlet. Isso permite utilizar componentes não web do módulo `identity` durante a execução do CLI de reconciliação, sem inicializar a cadeia de filtros HTTP.
+
+#### Tratamento das respostas de segurança
+
+A configuração HTTP utiliza handlers específicos para representar as falhas de segurança:
+
+- `AuthenticationEntryPoint`;
+- authentication failure handler;
+- `AccessDeniedHandler`.
+
+Esses handlers utilizam o mecanismo compartilhado `writeProblem` para produzir respostas estruturadas.
+
+O tratamento direto de acesso negado preserva respostas `403 Forbidden`, evitando que um processamento secundário de `/error` altere o status original da rejeição.
+
+A correção pertence à camada de integração HTTP com Spring Security e não introduz novas regras de domínio no módulo `identity`.
+
+Os detalhes dessa decisão estão descritos na seção 11.
+
 ### 3.2. Catalog
 
 Responsável pelas obras, seus metadados e seu estado de visibilidade.
@@ -143,7 +263,7 @@ Principais funcionalidades:
 
 - criação e atualização de obras;
 - associação da obra ao proprietário autenticado;
-- consulta administrativa das obras do criador;
+- consulta de gerenciamento das obras do criador;
 - definição do formato da obra;
 - direção de leitura e modo de apresentação;
 - descrição e título;
@@ -221,7 +341,9 @@ Ele não altera diretamente a entidade JPA `Work`.
 
 A restrição não exclui os registros ou arquivos associados à obra.
 
-Para a reconciliação, `CatalogService.findReferencedCoverStorageKeys()` disponibiliza as chaves de todas as capas referenciadas, sem aplicar filtros de visibilidade ou publicação. O repository interno consulta somente as chaves não nulas.
+Para a reconciliação, `CatalogService.findReferencedCoverStorageKeys()` disponibiliza as chaves de todas as capas referenciadas, sem aplicar filtros de visibilidade ou publicação.
+
+O repository interno consulta somente as chaves não nulas.
 
 ### 3.3. Publication
 
@@ -254,7 +376,7 @@ Responsabilidades principais:
 - exclusão e reordenação de páginas;
 - publicação de installments;
 - validação das regras de imutabilidade;
-- consulta administrativa para o proprietário;
+- consulta de gerenciamento para o proprietário;
 - leitura pública do conteúdo publicado;
 - descoberta pública de obras;
 - busca parcial por título;
@@ -275,7 +397,9 @@ Essa implementação consulta `InstallmentRepository.existsByWorkId()`.
 
 O repository permanece encapsulado em `publication.internal`.
 
-Para a reconciliação, `PublicationService.findReferencedPageStorageKeys()` disponibiliza as chaves de todas as páginas persistidas, incluindo páginas de installments `DRAFT` e `PUBLISHED`, de obras públicas ou restritas. O acesso ao `PageRepository` continua encapsulado em `publication`.
+Para a reconciliação, `PublicationService.findReferencedPageStorageKeys()` disponibiliza as chaves de todas as páginas persistidas, incluindo páginas de installments `DRAFT` e `PUBLISHED`, de obras públicas ou restritas.
+
+O acesso ao `PageRepository` continua encapsulado em `publication`.
 
 #### Responsabilidade pela descoberta pública
 
@@ -313,7 +437,7 @@ Principais funcionalidades:
 - listagem das obras adicionadas;
 - isolamento por usuário;
 - remoção idempotente de entradas;
-- restrição das operações a obras com conteúdo publicado.
+- restrição das operações de inclusão a obras com conteúdo publicado.
 
 A biblioteca não é responsável pela publicação ou moderação do conteúdo.
 
@@ -386,7 +510,9 @@ O módulo `media` não decide:
 
 Essas regras pertencem aos módulos responsáveis pelos respectivos domínios.
 
-O módulo `media` permanece responsável pelas operações de armazenamento físico e pelo mecanismo de coordenação de acesso ao storage. Não determina quais chaves possuem referências de domínio nem decide quais arquivos são órfãos.
+O módulo `media` permanece responsável pelas operações de armazenamento físico e pelo mecanismo de coordenação de acesso ao storage.
+
+Não determina quais chaves possuem referências de domínio nem decide quais arquivos são órfãos.
 
 ### 3.7. Moderation
 
@@ -549,6 +675,10 @@ A identificação do administrador é obtida a partir da sessão autenticada.
 
 Essa identidade é utilizada nos registros de auditoria.
 
+O tratamento das falhas de autenticação e autorização HTTP permanece centralizado na configuração de segurança do módulo `identity`.
+
+As regras de transição administrativa e suas respectivas exceções de domínio permanecem em `moderation`.
+
 ### 3.8. Reconciliation
 
 Responsável pela identificação e limpeza manual de arquivos binários gerenciados sem referência persistida.
@@ -570,9 +700,18 @@ O módulo declara dependências permitidas de `media`, `catalog` e `publication`
 | `catalog` | Chaves de capas referenciadas |
 | `publication` | Chaves de páginas referenciadas |
 
-O serviço calcula os candidatos a partir das APIs públicas dos módulos, sem acessar seus repositories ou entidades diretamente. Os estados de visibilidade e publicação não participam do critério de identificação de órfãos.
+O serviço calcula os candidatos a partir das APIs públicas dos módulos, sem acessar seus repositories ou entidades diretamente.
 
-O runner é ativado somente pelo profile `reconciliation`. Não há controller HTTP, agendamento automático, fila persistente de limpeza ou nova entidade de domínio para essa operação.
+Os estados de visibilidade e publicação não participam do critério de identificação de órfãos.
+
+O runner é ativado somente pelo profile `reconciliation`.
+
+Não há:
+
+- controller HTTP;
+- agendamento automático;
+- fila persistente de limpeza;
+- nova entidade de domínio para essa operação.
 
 A implementação é detalhada na seção 10.9.
 
@@ -754,9 +893,13 @@ A resolução de uma denúncia com `WORK_RESTRICTED` envolve dois módulos de do
 Administrador autenticado
     |
     v
+Spring Security
+    |
+    | exige ROLE_ADMIN
+    | valida CSRF
+    v
 AdminModerationReportController
     |
-    | valida ROLE_ADMIN
     | obtém adminUserId
     v
 ModerationService
@@ -798,6 +941,9 @@ Se a restrição da obra falhar, a operação não deve deixar uma denúncia res
 Administrador autenticado
     |
     v
+Spring Security
+    |
+    v
 AdminModerationReportController
     |
     v
@@ -823,6 +969,35 @@ Commit ou rollback
 A restauração não altera a decisão original da denúncia.
 
 A operação modifica a visibilidade atual da obra e acrescenta um novo registro ao histórico de auditoria.
+
+### Exemplo: rejeição de segurança HTTP
+
+Uma requisição pode ser rejeitada antes de alcançar qualquer serviço de domínio.
+
+```text
+Cliente HTTP
+    |
+    v
+Spring Security
+    |
+    +----> Requisição rejeitada
+    |          |
+    |          v
+    |      Handler de segurança
+    |          |
+    |          v
+    |      Resposta HTTP estruturada
+    |
+    v
+Controller
+    |
+    v
+Serviço de domínio
+```
+
+Os handlers de segurança não precisam acessar os serviços de catálogo, publicação, biblioteca ou moderação para produzir respostas de autenticação obrigatória ou acesso negado.
+
+Essa separação evita duplicar o tratamento de falhas de infraestrutura de segurança em cada módulo de negócio.
 
 ### Dependência SQL entre módulos
 
@@ -868,7 +1043,8 @@ A arquitetura mantém os seguintes benefícios:
 - ausência de associações JPA diretas entre módulos;
 - verificação automatizada das fronteiras Java;
 - dependências expressas por contratos públicos;
-- coordenação transacional sem duplicar regras de domínio.
+- coordenação transacional sem duplicar regras de domínio;
+- tratamento centralizado das falhas de segurança HTTP.
 
 A descoberta pública constitui um caso específico de dependência SQL de leitura entre tabelas de módulos distintos.
 
@@ -1169,7 +1345,9 @@ Os serviços de domínio fornecem listas de chaves por consultas de leitura:
 | `CatalogService.findReferencedCoverStorageKeys()` | `Work.coverStorageKey`, quando não nula |
 | `PublicationService.findReferencedPageStorageKeys()` | `Page.storageKey` |
 
-As consultas abrangem todas as referências, sem limitar os resultados a obras públicas ou installments publicados. O serviço de reconciliação reúne as chaves em um conjunto para verificar a existência de referências a cada arquivo gerenciado.
+As consultas abrangem todas as referências, sem limitar os resultados a obras públicas ou installments publicados.
+
+O serviço de reconciliação reúne as chaves em um conjunto para verificar a existência de referências a cada arquivo gerenciado.
 
 ## 6. Migrations
 
@@ -1181,7 +1359,7 @@ Arquivos:
 src/main/resources/db/migration/
 ```
 
-As migrations existentes permanecem as mesmas após a implementação da reconciliação:
+As migrations existentes são:
 
 ```text
 V1__create_user_account.sql
@@ -1271,7 +1449,26 @@ A ação não substitui a decisão original da denúncia.
 
 ### Reconciliação e versão do schema
 
-A reconciliação reutiliza as referências de capas e páginas existentes e os advisory locks nativos do PostgreSQL. Não foi necessária uma migration V19. O schema permanece na versão V18.
+A reconciliação reutiliza as referências de capas e páginas existentes e os advisory locks nativos do PostgreSQL.
+
+Não foi necessária uma migration V19.
+
+### Correção das respostas de segurança
+
+A correção das respostas HTTP de segurança não modifica:
+
+- entidades persistidas;
+- estrutura de contas;
+- papéis de acesso;
+- armazenamento de senhas;
+- referências entre módulos;
+- constraints do PostgreSQL.
+
+A alteração pertence à configuração HTTP do Spring Security.
+
+Não foram introduzidas novas migrations.
+
+O schema permanece na versão V18.
 
 ### Política de evolução do schema
 
@@ -1383,7 +1580,7 @@ Quando a exclusão é permitida:
 - registros de progresso são removidos;
 - a capa física é excluída após commit, quando existir.
 
-A operação não é idempotente quanto à resposta HTTP.
+Chamadas repetidas não retornam necessariamente o mesmo status HTTP.
 
 Após uma exclusão bem-sucedida, uma nova tentativa retorna `404 Not Found`.
 
@@ -1632,18 +1829,31 @@ Testes concorrentes demonstram os cenários exercitados, mas não garantem ausê
 
 ### 8.11. Coordenação entre uploads e reconciliação
 
-O bloqueio pessimista de uma entidade não é suficiente para coordenar a varredura global do storage. Um arquivo pode existir fisicamente enquanto sua referência ainda não está visível a outras transações.
+O bloqueio pessimista de uma entidade não é suficiente para coordenar a varredura global do storage.
 
-`StorageOperationGuard`, fornecido por `media`, utiliza PostgreSQL Advisory Locks associados à transação. Os dois tipos de lock utilizam a mesma chave composta, com namespace `0x4D45544F` e identificador `1`.
+Um arquivo pode existir fisicamente enquanto sua referência ainda não está visível a outras transações.
+
+`StorageOperationGuard`, fornecido por `media`, utiliza PostgreSQL Advisory Locks associados à transação.
+
+Os dois tipos de lock utilizam a mesma chave composta:
+
+```text
+Namespace: 0x4D45544F
+Lock ID:   1
+```
 
 | Operação | Método | Função PostgreSQL |
 |----------|--------|-------------------|
 | Upload de capa ou página | `lockForUpload()` | `pg_advisory_xact_lock_shared` |
 | Reconciliação em modo `delete` | `lockForReconciliation()` | `pg_advisory_xact_lock` |
 
-Ambos os métodos exigem uma transação existente (`Propagation.MANDATORY`). Os locks são liberados pelo PostgreSQL ao terminar a transação, sem uma operação explícita de desbloqueio pela aplicação.
+Ambos os métodos exigem uma transação existente (`Propagation.MANDATORY`).
 
-Os serviços `CatalogService.setCover()` e `PublicationService.createPage()` adquirem o lock compartilhado antes de `BinaryStorage.store()`, após as validações aplicáveis. Os bloqueios pessimistas das entidades continuam sendo utilizados.
+Os locks são liberados pelo PostgreSQL ao terminar a transação, sem uma operação explícita de desbloqueio pela aplicação.
+
+Os serviços `CatalogService.setCover()` e `PublicationService.createPage()` adquirem o lock compartilhado antes de `BinaryStorage.store()`, após as validações aplicáveis.
+
+Os bloqueios pessimistas das entidades continuam sendo utilizados.
 
 | Locks de transações distintas | Compatibilidade |
 |-------------------------------|-----------------|
@@ -1651,21 +1861,41 @@ Os serviços `CatalogService.setCover()` e `PublicationService.createPage()` adq
 | Compartilhado × exclusivo | Incompatíveis |
 | Exclusivo × exclusivo | Incompatíveis |
 
-Quando um upload já possui o lock compartilhado, a reconciliação destrutiva aguarda o término da transação. Quando a reconciliação possui o lock exclusivo, novos uploads que utilizam o guard aguardam antes da gravação física.
+Quando um upload já possui o lock compartilhado, a reconciliação destrutiva aguarda o término da transação.
 
-A reconciliação destrutiva rejeita a execução dentro de uma transação já ativa e utiliza `TransactionTemplate` com isolamento `READ_COMMITTED`. O lock exclusivo é adquirido antes de enumerar os arquivos e consultar as referências. Assim, as consultas posteriores podem observar referências de uploads confirmados enquanto a reconciliação aguardava o lock.
+Quando a reconciliação possui o lock exclusivo, novos uploads que utilizam o guard aguardam antes da gravação física.
 
-O `dry-run` não adquire o lock exclusivo e pode observar um arquivo cuja referência ainda não foi confirmada. Seus resultados são informativos e nunca são reutilizados como lista definitiva de exclusão.
+A reconciliação destrutiva rejeita a execução dentro de uma transação já ativa e utiliza `TransactionTemplate` com isolamento `READ_COMMITTED`.
+
+O lock exclusivo é adquirido antes de enumerar os arquivos e consultar as referências.
+
+Assim, as consultas posteriores podem observar referências de uploads confirmados enquanto a reconciliação aguardava o lock.
+
+O `dry-run` não adquire o lock exclusivo e pode observar um arquivo cuja referência ainda não foi confirmada.
+
+Seus resultados são informativos e nunca são reutilizados como lista definitiva de exclusão.
 
 #### Limites do protocolo
 
-O advisory lock é cooperativo: coordena operações no mesmo banco que utilizam a mesma chave e respeitam o protocolo. Não substitui os locks de entidades nem protege contra processos externos que alterem o filesystem ou criem referências ignorando o guard.
+O advisory lock é cooperativo: coordena operações no mesmo banco que utilizam a mesma chave e respeitam o protocolo.
 
-Os callbacks de limpeza após commit ou rollback podem ocorrer próximos da reconciliação. A exclusão idempotente de arquivos ausentes permite lidar com a limpeza concorrente da mesma chave; chaves de arquivos novos não devem ser reutilizadas.
+Não substitui os locks de entidades nem protege contra processos externos que alterem o filesystem ou criem referências ignorando o guard.
 
-A coordenação pressupõe uma conexão e uma transação válidas durante a operação. Falhas de infraestrutura, perda da sessão PostgreSQL ou alterações externas ao protocolo não possuem garantia equivalente.
+Os callbacks de limpeza após commit ou rollback podem ocorrer próximos da reconciliação.
 
-O lock exclusivo tem escopo global para o storage associado ao banco. Inventários grandes ou exclusões demoradas podem aumentar o tempo de espera de uploads. Essa escolha privilegia a simplicidade e a segurança dos fluxos cooperativos no MVP.
+A exclusão idempotente de arquivos ausentes permite lidar com a limpeza concorrente da mesma chave.
+
+Chaves de arquivos novos não devem ser reutilizadas.
+
+A coordenação pressupõe uma conexão e uma transação válidas durante a operação.
+
+Falhas de infraestrutura, perda da sessão PostgreSQL ou alterações externas ao protocolo não possuem garantia equivalente.
+
+O lock exclusivo tem escopo global para o storage associado ao banco.
+
+Inventários grandes ou exclusões demoradas podem aumentar o tempo de espera de uploads.
+
+Essa escolha privilegia a simplicidade e a segurança dos fluxos cooperativos no MVP.
 
 ## 9. Armazenamento binário
 
@@ -1690,7 +1920,11 @@ covers/<workId UUID>/<file UUID>
 installments/<installmentId UUID>/<file UUID>
 ```
 
-Os UUIDs são representados em formato canônico, com caracteres hexadecimais minúsculos. O identificador final é gerado para cada novo arquivo. A chave não inclui extensão, nome original do upload ou caminho absoluto.
+Os UUIDs são representados em formato canônico, com caracteres hexadecimais minúsculos.
+
+O identificador final é gerado para cada novo arquivo.
+
+A chave não inclui extensão, nome original do upload ou caminho absoluto.
 
 ### 9.2. Filesystem local
 
@@ -1700,8 +1934,11 @@ No MVP, os arquivos são armazenados em um diretório local configurado por `met
 
 ```java
 String store(String namespace, UUID ownerId, byte[] content);
+
 byte[] read(String storageKey);
+
 void delete(String storageKey);
+
 List<String> listKeys();
 ```
 
@@ -1715,13 +1952,33 @@ A abstração `BinaryStorage` reduz o acoplamento entre regras de domínio e arm
 
 As operações de armazenamento, leitura e exclusão validam o formato da chave e verificam se o caminho normalizado permanece dentro da raiz configurada.
 
-A validação exige os namespaces `covers` ou `installments`, exatamente três componentes de caminho e UUIDs canônicos. Chaves absolutas, travessias de diretórios, formatos não gerenciados e componentes adicionais são rejeitados.
+A validação exige:
 
-A raiz e os componentes existentes abaixo dela são verificados com `NOFOLLOW_LINKS`. Links simbólicos são rejeitados; componentes intermediários devem ser diretórios e o destino existente deve ser um arquivo regular. Caminhos ausentes são permitidos quando necessários à criação de arquivos ou à exclusão idempotente.
+- namespaces `covers` ou `installments`;
+- exatamente três componentes de caminho;
+- UUIDs canônicos;
+- caminhos relativos;
+- componentes compatíveis com a estrutura gerenciada.
 
-A exclusão de arquivos inexistentes é idempotente. Erros de I/O não são tratados como ausência de arquivos: são propagados como `BinaryStorageException`.
+Chaves absolutas, travessias de diretórios, formatos não gerenciados e componentes adicionais são rejeitados.
 
-As verificações não constituem proteção atômica contra substituição concorrente de caminhos entre a validação e o acesso (TOCTOU). A raiz, seus ancestrais e o conteúdo do storage devem permanecer sob controle de processos confiáveis. A implementação não pretende ser uma sandbox para um filesystem controlado por terceiros.
+A raiz e os componentes existentes abaixo dela são verificados com `NOFOLLOW_LINKS`.
+
+Links simbólicos são rejeitados.
+
+Componentes intermediários devem ser diretórios e o destino existente deve ser um arquivo regular.
+
+Caminhos ausentes são permitidos quando necessários à criação de arquivos ou à exclusão idempotente.
+
+A exclusão de arquivos inexistentes é idempotente.
+
+Erros de I/O não são tratados como ausência de arquivos: são propagados como `BinaryStorageException`.
+
+As verificações não constituem proteção atômica contra substituição concorrente de caminhos entre a validação e o acesso (TOCTOU).
+
+A raiz, seus ancestrais e o conteúdo do storage devem permanecer sob controle de processos confiáveis.
+
+A implementação não pretende ser uma sandbox para um filesystem controlado por terceiros.
 
 ### 9.4. Limite transacional
 
@@ -1749,11 +2006,23 @@ Eles não devem ser considerados órfãos apenas porque não estão publicamente
 
 ### 9.6. Inventário de arquivos gerenciados
 
-`BinaryStorage.listKeys()` fornece uma lista ordenada de chaves relativas à raiz. `LocalBinaryStorage` utiliza `Files.find()` com profundidade máxima de três componentes, sem seguir links simbólicos.
+`BinaryStorage.listKeys()` fornece uma lista ordenada de chaves relativas à raiz.
 
-A seleção considera apenas arquivos regulares com chaves no formato gerenciado. Diretórios, links simbólicos, arquivos de outros namespaces e caminhos fora do padrão não são candidatos. Uma raiz inexistente produz inventário vazio; uma raiz inválida ou erros de I/O não são silenciosamente convertidos em inventário vazio.
+`LocalBinaryStorage` utiliza `Files.find()` com profundidade máxima de três componentes, sem seguir links simbólicos.
 
-O inventário não é uma cópia consistente do filesystem por si só. A reconciliação em modo `delete` utiliza o guard transacional para coordená-lo com uploads. O `dry-run` pode observar alterações simultâneas.
+A seleção considera apenas arquivos regulares com chaves no formato gerenciado.
+
+Diretórios, links simbólicos, arquivos de outros namespaces e caminhos fora do padrão não são candidatos.
+
+Uma raiz inexistente produz inventário vazio.
+
+Uma raiz inválida ou erros de I/O não são silenciosamente convertidos em inventário vazio.
+
+O inventário não é uma cópia consistente do filesystem por si só.
+
+A reconciliação em modo `delete` utiliza o guard transacional para coordená-lo com uploads.
+
+O `dry-run` pode observar alterações simultâneas.
 
 ## 10. Consistência transacional entre PostgreSQL e filesystem
 
@@ -1828,7 +2097,9 @@ Installments `PUBLISHED` não podem ser excluídos.
 
 ### 10.3. Compensação de uploads após rollback
 
-Na criação de páginas, o serviço adquire o lock compartilhado de armazenamento após as validações e antes de armazenar o arquivo. A referência é persistida posteriormente na mesma transação.
+Na criação de páginas, o serviço adquire o lock compartilhado de armazenamento após as validações e antes de armazenar o arquivo.
+
+A referência é persistida posteriormente na mesma transação.
 
 Se a transação falhar, o banco pode reverter o registro enquanto o arquivo permanece fisicamente armazenado.
 
@@ -2016,9 +2287,7 @@ As associações e referências abrangidas por `ON DELETE CASCADE` são removida
 
 Não é registrada limpeza física.
 
-A ausência de capa não torna a exclusão idempotente quanto à resposta HTTP.
-
-Uma segunda tentativa retorna `404 Not Found`.
+Uma segunda tentativa de excluir a mesma obra retorna `404 Not Found`.
 
 #### Exclusão com capa
 
@@ -2088,7 +2357,9 @@ Se `BinaryStorage.delete()` falhar, o registro poderá já estar excluído.
 
 A exceção também poderá ser propagada ao fluxo da requisição sem desfazer o commit relacional.
 
-O MVP não possui fila persistente de limpeza nem reconciliação agendada. A reconciliação manual permite identificar e limpar resíduos em uma execução posterior.
+O MVP não possui fila persistente de limpeza nem reconciliação agendada.
+
+A reconciliação manual permite identificar e limpar resíduos em uma execução posterior.
 
 ### 10.7. Comparação das estratégias
 
@@ -2139,7 +2410,9 @@ Os callbacks atuais não persistem tarefas de limpeza para repetição posterior
 
 ### 10.9. Reconciliação de arquivos órfãos
 
-A reconciliação complementa os callbacks de compensação. Seu objetivo é identificar arquivos físicos gerenciados que não possuem referência persistida e permitir sua remoção segura dentro das condições operacionais do MVP.
+A reconciliação complementa os callbacks de compensação.
+
+Seu objetivo é identificar arquivos físicos gerenciados que não possuem referência persistida e permitir sua remoção dentro das condições operacionais do MVP.
 
 #### Identificação de candidatos
 
@@ -2149,14 +2422,18 @@ A reconciliação complementa os callbacks de compensação. Seu objetivo é ide
 2. referências de capas obtidas por `CatalogService.findReferencedCoverStorageKeys()`;
 3. referências de páginas obtidas por `PublicationService.findReferencedPageStorageKeys()`.
 
-As referências são reunidas em um `HashSet`. Cada chave do inventário é considerada candidata quando não existe no conjunto de referências.
+As referências são reunidas em um `HashSet`.
+
+Cada chave do inventário é considerada candidata quando não existe no conjunto de referências.
 
 ```text
 Candidatos = chaves gerenciadas presentes no storage
              − referências de capas e páginas no PostgreSQL
 ```
 
-Uma obra `RESTRICTED`, um installment `DRAFT` ou uma obra sem conteúdo publicado não tornam seus arquivos órfãos. Qualquer referência persistida de capa ou página protege a chave correspondente.
+Uma obra `RESTRICTED`, um installment `DRAFT` ou uma obra sem conteúdo publicado não tornam seus arquivos órfãos.
+
+Qualquer referência persistida de capa ou página protege a chave correspondente.
 
 A operação não busca registros que apontam para arquivos ausentes, não restaura conteúdo e não modifica as entidades ou suas referências no banco.
 
@@ -2167,9 +2444,15 @@ A operação não busca registros que apontam para arquivos ausentes, não resta
 | `dry-run` | Lista candidatos sem excluir arquivos; não adquire o lock exclusivo |
 | `delete` | Recalcula candidatos sob lock exclusivo e processa a exclusão física |
 
-O modo padrão é `dry-run`. O modo destrutivo exige `delete` explícito. Valores inválidos são rejeitados; não são convertidos automaticamente em exclusão.
+O modo padrão é `dry-run`.
 
-O `dry-run` é uma observação, não uma autorização permanente de exclusão. Pode apresentar falsos positivos temporários por causa de uploads ainda não confirmados.
+O modo destrutivo exige `delete` explícito.
+
+Valores inválidos são rejeitados e não são convertidos automaticamente em exclusão.
+
+O `dry-run` é uma observação, não uma autorização permanente de exclusão.
+
+Pode apresentar falsos positivos temporários por causa de uploads ainda não confirmados.
 
 #### Reconciliação destrutiva
 
@@ -2197,21 +2480,31 @@ Excluir cada candidato por BinaryStorage.delete()
 Encerrar transação e liberar lock
 ```
 
-A lista é recalculada dentro do lock, mesmo quando um `dry-run` foi executado anteriormente. O processamento não utiliza caminhos fornecidos pelo operador como lista de exclusão.
+A lista é recalculada dentro do lock, mesmo quando um `dry-run` foi executado anteriormente.
+
+O processamento não utiliza caminhos fornecidos pelo operador como lista de exclusão.
 
 O retorno e os logs de `delete` representam chaves processadas com sucesso, não necessariamente arquivos efetivamente removidos: um arquivo já ausente é tratado de forma idempotente.
 
 #### Falhas e repetição
 
-A implementação interrompe o processamento se uma operação de inventário, consulta ou exclusão falhar. Uma nova execução recalcula os candidatos a partir do estado atual. Não existe fila persistente, retentativa automática ou registro durável por arquivo processado.
+A implementação interrompe o processamento se uma operação de inventário, consulta ou exclusão falhar.
 
-A transação do modo `delete` mantém o lock, mas não torna a exclusão física reversível. Se a execução falhar após remover alguns arquivos, o rollback do PostgreSQL não os restaura.
+Uma nova execução recalcula os candidatos a partir do estado atual.
+
+Não existe fila persistente, retentativa automática ou registro durável por arquivo processado.
+
+A transação do modo `delete` mantém o lock, mas não torna a exclusão física reversível.
+
+Se a execução falhar após remover alguns arquivos, o rollback do PostgreSQL não os restaura.
 
 A repetição é segura dentro das condições do protocolo: o inventário é atualizado, as referências são consultadas novamente e a exclusão de arquivos inexistentes não representa erro.
 
 #### Execução operacional
 
-`OrphanFileReconciliationRunner` é um componente ativado pelo profile `reconciliation`. O arquivo `application-reconciliation.properties` define:
+`OrphanFileReconciliationRunner` é um componente ativado pelo profile `reconciliation`.
+
+O arquivo `application-reconciliation.properties` define:
 
 ```properties
 spring.main.web-application-type=none
@@ -2219,13 +2512,25 @@ spring.docker.compose.lifecycle-management=none
 metopa.reconciliation.mode=dry-run
 ```
 
-O CLI utiliza a aplicação e o datasource existentes, sem iniciar o servidor HTTP. `WebSecurityConfiguration` é condicionada à execução web servlet, evitando carregar a configuração HTTP nesse modo. Os componentes de segurança não web permanecem disponíveis quando necessários.
+O CLI utiliza a aplicação e o datasource existentes, sem iniciar o servidor HTTP.
 
-Após a execução bem-sucedida do runner, `MetopaApplication.main()` encerra o contexto pelo `SpringApplication.exit()` e retorna o código de saída ao sistema operacional através de `System.exit()`. Falhas de inicialização ou processamento não são tratadas como sucesso. O lifecycle do PostgreSQL não é encerrado pelo CLI.
+`WebSecurityConfiguration` é condicionada à execução web servlet, evitando carregar a configuração HTTP nesse modo.
 
-A inicialização utiliza Flyway e pode aplicar migrations pendentes, inclusive no `dry-run`. Portanto, o modo de simulação garante ausência de exclusão de arquivos pela reconciliação, não uma inicialização globalmente somente leitura.
+Os componentes de segurança não web permanecem disponíveis quando necessários.
 
-A execução é manual, via Maven ou JAR, conforme instruções do [README](../README.md). Não existe endpoint de reconciliação nem autorização HTTP associada a essa operação.
+Após a execução bem-sucedida do runner, `MetopaApplication.main()` encerra o contexto pelo `SpringApplication.exit()` e retorna o código de saída ao sistema operacional através de `System.exit()`.
+
+Falhas de inicialização ou processamento não são tratadas como sucesso.
+
+O lifecycle do PostgreSQL não é encerrado pelo CLI.
+
+A inicialização utiliza Flyway e pode aplicar migrations pendentes, inclusive no `dry-run`.
+
+Portanto, o modo de simulação garante ausência de exclusão de arquivos pela reconciliação, não uma inicialização globalmente somente leitura.
+
+A execução é manual, via Maven ou JAR, conforme instruções do [README](../README.md).
+
+Não existe endpoint de reconciliação nem autorização HTTP associada a essa operação.
 
 #### Condições de segurança e limitações
 
@@ -2246,11 +2551,17 @@ O Metopa utiliza Spring Security com autenticação baseada em sessão HTTP.
 
 O identificador da sessão é transmitido por cookie.
 
+A segurança HTTP é coordenada pelo módulo `identity`, enquanto as regras específicas de propriedade, estados e transições continuam pertencendo aos módulos de domínio.
+
 ### 11.1. Senhas
 
 As senhas são processadas utilizando `PasswordEncoder` e armazenadas como hash bcrypt.
 
 Senhas não são persistidas em texto puro.
+
+A autenticação utiliza `AuthenticationProvider`, configurado com `DaoAuthenticationProvider`, o serviço de informações do usuário e o mecanismo de validação das senhas.
+
+As mensagens de falha de autenticação não revelam se determinado username está cadastrado.
 
 ### 11.2. Proteção CSRF
 
@@ -2260,6 +2571,9 @@ Operações protegidas que alteram estado exigem token válido.
 
 Isso inclui:
 
+- criação de contas;
+- login;
+- logout;
 - criação e atualização de obras;
 - uploads e exclusões;
 - publicação;
@@ -2270,7 +2584,41 @@ Isso inclui:
 - resolução de denúncias;
 - restauração de obras.
 
-Requisições autenticadas sem o token exigido recebem `403 Forbidden`.
+O token é disponibilizado através de:
+
+```http
+GET /api/auth/csrf
+```
+
+O cliente deve utilizar o header e o token retornados pela API, preservando o contexto de sessão correspondente.
+
+Operações que dispensam autenticação prévia não estão automaticamente dispensadas da proteção CSRF.
+
+O login constitui um exemplo importante dessa separação.
+
+A requisição pode ser pública do ponto de vista de autenticação e, simultaneamente, exigir token CSRF válido.
+
+#### Processamento da proteção CSRF
+
+O `CsrfFilter` pode rejeitar uma requisição antes do processamento das credenciais ou das demais regras de autorização.
+
+Requisições rejeitadas pela proteção CSRF retornam:
+
+```http
+403 Forbidden
+```
+
+Esse comportamento também se aplica a requisições anônimas, quando o filtro CSRF rejeita a operação antes da autenticação.
+
+A correção das respostas HTTP de segurança não desabilita o `CsrfFilter` nem introduz exceções de proteção CSRF para login ou logout.
+
+#### CSRF e mudanças de sessão
+
+O cliente deve considerar que operações de autenticação e encerramento de sessão podem invalidar o token anteriormente utilizado.
+
+Após essas operações, um novo token deve ser obtido antes de executar uma nova requisição protegida, quando necessário.
+
+O frontend é responsável por gerenciar as informações fornecidas pela API, mas a validação efetiva permanece no backend.
 
 ### 11.3. Autorização por propriedade
 
@@ -2278,13 +2626,15 @@ As operações de gerenciamento do criador utilizam a identidade autenticada e a
 
 O cliente não informa `ownerId`.
 
-A aplicação verifica a propriedade antes de permitir alterações ou leituras administrativas.
+A aplicação verifica a propriedade antes de permitir alterações ou leituras de gerenciamento.
 
 Na remoção de capas, a propriedade é validada antes de modificar a entidade.
 
 Na exclusão de obras, a propriedade é validada antes da consulta aos installments.
 
 Usuários sem autorização não podem excluir ou modificar obras de terceiros.
+
+A autenticação bem-sucedida não concede automaticamente acesso a todos os recursos persistidos.
 
 ### 11.4. Autorização por papéis
 
@@ -2315,7 +2665,37 @@ A autenticação por sessão fornece a identidade utilizada na auditoria.
 
 O papel administrativo não substitui automaticamente as regras de propriedade aplicáveis aos endpoints do criador.
 
+A correção das respostas de segurança não modifica os papéis disponíveis nem os requisitos de autorização administrativa.
+
 ### 11.5. Ordem das validações
+
+A segurança da aplicação ocorre em diferentes níveis.
+
+```text
+Requisição HTTP
+    |
+    v
+Filtros do Spring Security
+    |
+    v
+Controller
+    |
+    v
+Serviço de domínio
+    |
+    v
+Entidades e repositories
+```
+
+Os filtros podem rejeitar a requisição antes que o controller ou os serviços de negócio sejam executados.
+
+A proteção CSRF pode atuar antes da autenticação e da autorização.
+
+Por isso, a ausência de autenticação não implica que toda requisição protegida por CSRF retornará necessariamente `401 Unauthorized`.
+
+Uma falha CSRF pode produzir `403 Forbidden` antes da avaliação das demais condições.
+
+No domínio, também existem decisões sobre a ordem das validações.
 
 Na exclusão de installments, a propriedade é validada antes de verificar `DRAFT` ou `PUBLISHED`.
 
@@ -2375,15 +2755,15 @@ A remoção de capas utiliza:
 
 - `204` para remoção bem-sucedida;
 - `204` quando a obra existe sem capa;
-- `401` sem autenticação;
-- `403` sem autorização ou CSRF;
+- `401` quando a autenticação é necessária;
+- `403` para ausência de autorização ou falha CSRF;
 - `404` quando a obra não existe.
 
 A exclusão de obras utiliza:
 
 - `204` quando a exclusão é permitida;
-- `401` sem autenticação;
-- `403` sem autorização;
+- `401` quando a autenticação é necessária;
+- `403` para ausência de autorização ou falha CSRF;
 - `404` para obra inexistente;
 - `409` quando existem installments.
 
@@ -2393,13 +2773,13 @@ Os endpoints administrativos de moderação utilizam:
 - `204` para transições concluídas;
 - `400` para dados inválidos;
 - `401` para ausência de autenticação;
-- `403` para ausência de autoridade administrativa ou CSRF;
+- `403` para ausência de autoridade administrativa ou falha CSRF;
 - `404` para recursos não encontrados;
 - `409` para transições inválidas.
 
 O projeto utiliza `ProblemDetail` em tratamentos específicos de exceções.
 
-Para conflitos de transição da moderação, o controller utiliza o título:
+Para conflitos de transição da moderação, o tratamento HTTP utiliza o título:
 
 ```text
 Invalid moderation transition
@@ -2407,17 +2787,430 @@ Invalid moderation transition
 
 Os contratos detalhados estão em [API.md](API.md).
 
+#### Configuração de segurança HTTP
+
+A configuração está localizada em:
+
+```text
+src/main/java/metopa/identity/web/WebSecurityConfiguration.java
+```
+
+A classe configura a instância de `SecurityFilterChain` utilizada pelo Spring Security.
+
+As responsabilidades incluem:
+
+- integração com `AuthenticationProvider`;
+- definição das regras de acesso público;
+- proteção dos endpoints administrativos;
+- autenticação obrigatória para os demais endpoints protegidos;
+- configuração do login;
+- configuração do logout;
+- tratamento das falhas de autenticação;
+- tratamento das falhas de autorização.
+
+A configuração utiliza:
+
+```text
+@ConditionalOnWebApplication(
+        type = ConditionalOnWebApplication.Type.SERVLET
+)
+```
+
+Essa condição mantém a configuração HTTP restrita à execução web servlet.
+
+O profile `reconciliation` continua operando sem inicializar o servidor HTTP.
+
+#### Handlers de segurança
+
+Os handlers possuem responsabilidades distintas.
+
+| Componente | Responsabilidade |
+|------------|------------------|
+| `AuthenticationEntryPoint` | Representar situações em que a autenticação é necessária |
+| Authentication failure handler | Representar tentativas de autenticação malsucedidas |
+| `AccessDeniedHandler` | Representar rejeições de acesso, incluindo falhas CSRF |
+| Authentication success handler | Confirmar autenticação bem-sucedida |
+| Logout success handler | Confirmar encerramento de sessão |
+
+As falhas de segurança utilizam o mecanismo compartilhado `writeProblem`.
+
+Esse mecanismo escreve diretamente:
+
+- o status HTTP;
+- o tipo de conteúdo;
+- a codificação UTF-8;
+- o corpo JSON.
+
+O tipo de conteúdo utilizado é:
+
+```text
+application/problem+json
+```
+
+O corpo contém os campos `title`, `status` e `detail`.
+
+A resposta de autenticação obrigatória é:
+
+```json
+{
+  "title": "Authentication required",
+  "status": 401,
+  "detail": "Authentication is required to access this resource."
+}
+```
+
+A resposta de credenciais inválidas é:
+
+```json
+{
+  "title": "Authentication failed",
+  "status": 401,
+  "detail": "Invalid username or password."
+}
+```
+
+A resposta de acesso negado é:
+
+```json
+{
+  "title": "Access denied",
+  "status": 403,
+  "detail": "Access to this resource is denied."
+}
+```
+
+Essas respostas são produzidas pelos handlers do Spring Security.
+
+O tratamento de exceções dos controllers e dos serviços de domínio permanece independente.
+
+#### Inconsistência identificada durante a integração
+
+Durante a implementação da infraestrutura HTTP do frontend, foi identificada uma inconsistência na resposta do backend para tentativas de login sem token CSRF.
+
+A rejeição original produzida pela proteção CSRF correspondia a:
+
+```http
+403 Forbidden
+```
+
+Entretanto, o comportamento observado pelo cliente era:
+
+```http
+401 Unauthorized
+```
+
+Com o corpo:
+
+```json
+{
+  "title": "Authentication required",
+  "status": 401,
+  "detail": "Authentication is required to access this resource."
+}
+```
+
+Essa resposta não representava corretamente a causa original da rejeição.
+
+A investigação identificou um processamento secundário de erro após a rejeição CSRF.
+
+O tratamento de acesso negado utilizava o mecanismo de erro do servidor servlet, que podia encaminhar o processamento internamente para `/error`.
+
+Como a requisição não estava autenticada e `/error` permanecia protegido pelas regras de segurança, o processamento secundário acionava a resposta de autenticação obrigatória.
+
+O comportamento observado era:
+
+```text
+POST /api/auth/login
+    |
+    | Token CSRF ausente
+    v
+CsrfFilter
+    |
+    | Rejeição original
+    v
+403 Forbidden
+    |
+    | Tratamento padrão de erro
+    v
+Internal error dispatch to /error
+    |
+    | Recurso protegido
+    v
+AuthenticationEntryPoint
+    |
+    v
+401 Unauthorized
+```
+
+O problema não estava na ausência de proteção CSRF.
+
+A proteção estava ativa e rejeitava corretamente a requisição.
+
+A inconsistência ocorria na representação final da rejeição HTTP após o processamento interno de erro.
+
+#### Decisão arquitetural da correção
+
+A solução adotada foi configurar explicitamente um `AccessDeniedHandler` em `WebSecurityConfiguration`.
+
+O handler utiliza o mecanismo existente `writeProblem` para produzir diretamente a resposta de acesso negado.
+
+Trecho representativo da configuração:
+
+```text
+.accessDeniedHandler(
+        (request, response, accessDeniedException) ->
+                writeProblem(
+                        response,
+                        HttpStatus.FORBIDDEN,
+                        "Access denied",
+                        "Access to this resource is denied."
+                )
+)
+```
+
+O `AccessDeniedHandler` define o status HTTP e escreve diretamente o corpo da resposta, sem utilizar `sendError` nesse fluxo.
+
+O comportamento resultante é:
+
+```text
+POST /api/auth/login
+    |
+    | Token CSRF ausente
+    v
+CsrfFilter
+    |
+    v
+AccessDeniedHandler
+    |
+    v
+writeProblem()
+    |
+    v
+403 Forbidden
+application/problem+json
+```
+
+A rejeição original permanece representada pelo status correto.
+
+O `AuthenticationEntryPoint` continua responsável pelas situações que exigem autenticação.
+
+O handler de falha de login continua responsável pelas credenciais inválidas.
+
+Essa abordagem preserva a separação entre:
+
+- proteção CSRF;
+- autenticação;
+- autorização;
+- representação HTTP das falhas de segurança.
+
+#### Alternativas não adotadas
+
+A correção não utiliza:
+
+- desabilitação global da proteção CSRF;
+- exclusão do login da proteção CSRF;
+- exclusão do logout da proteção CSRF;
+- autorização pública global do endpoint `/error`;
+- autorização indiscriminada de dispatches de erro;
+- substituição da autenticação por sessão;
+- introdução de JWT;
+- alterações nas regras de acesso aos endpoints administrativos.
+
+Essas alternativas modificariam aspectos da configuração de segurança que não precisavam ser alterados para corrigir o comportamento observado.
+
+A decisão priorizou uma alteração localizada, preservando as proteções existentes.
+
+#### Preservação das responsabilidades
+
+A correção permanece restrita à configuração HTTP de segurança.
+
+Não foram introduzidos:
+
+- novos módulos;
+- novos serviços de domínio;
+- novas entidades;
+- novos repositories;
+- novas dependências;
+- novas migrations;
+- novos endpoints;
+- alterações no modelo de papéis de acesso.
+
+As regras de autorização por propriedade continuam nos módulos responsáveis.
+
+As regras de estado e visibilidade permanecem inalteradas.
+
+A proteção CSRF permanece habilitada.
+
+O endpoint `/error` continua sujeito às regras de segurança existentes.
+
+#### Contrato resultante
+
+| Situação | Resposta |
+|----------|----------|
+| Recurso protegido sem autenticação | `401 Unauthorized` |
+| Login com CSRF válido e credenciais inválidas | `401 Unauthorized` |
+| Login sem token CSRF | `403 Forbidden` |
+| Login com token CSRF inválido | `403 Forbidden` |
+| Logout sem token CSRF | `403 Forbidden` |
+| Usuário autenticado sem autoridade administrativa | `403 Forbidden` |
+| Login bem-sucedido | `200 OK` |
+| Logout bem-sucedido | `200 OK` |
+
+Uma requisição rejeitada pela proteção CSRF não deve ser interpretada automaticamente como ausência de autenticação.
+
+Da mesma forma, uma tentativa de logout rejeitada pela proteção CSRF não deve encerrar a sessão autenticada.
+
+A resposta `403 Forbidden` permanece genérica e não introduz códigos específicos para todas as possíveis causas de acesso negado.
+
 ### 11.8. Segurança da operação de manutenção
 
-O profile `reconciliation` é uma alternativa de execução do backend, sem servidor HTTP. O acesso à operação depende das permissões do operador sobre o ambiente, as credenciais PostgreSQL e o filesystem, não do papel `ADMIN` da API.
+O profile `reconciliation` é uma alternativa de execução do backend, sem servidor HTTP.
 
-A separação de arquivos gerenciados, o `dry-run` padrão e a exigência de modo `delete` explícito reduzem riscos operacionais, mas não substituem a conferência do ambiente nem backups. Não se deve utilizar `metopa_test` ou `metopa_ci` para reconciliar o storage de desenvolvimento ou produção.
+O acesso à operação depende das permissões do operador sobre o ambiente, as credenciais PostgreSQL e o filesystem, não do papel `ADMIN` da API.
+
+A separação de arquivos gerenciados, o `dry-run` padrão e a exigência de modo `delete` explícito reduzem riscos operacionais, mas não substituem a conferência do ambiente nem backups.
+
+Não se deve utilizar `metopa_test` ou `metopa_ci` para reconciliar o storage de desenvolvimento ou produção.
+
+A correção das respostas HTTP de segurança não altera o funcionamento do CLI de reconciliação.
+
+### 11.9. Sessões e integração com o frontend
+
+A autenticação baseada em sessão permanece como decisão arquitetural do MVP.
+
+O backend utiliza o cookie `JSESSIONID` para identificar a sessão HTTP.
+
+A existência do cookie não representa necessariamente autenticação bem-sucedida.
+
+Sessões também podem existir antes do login, por exemplo, durante a obtenção de um token CSRF.
+
+A verificação da autenticação utiliza:
+
+```http
+GET /api/auth/me
+```
+
+O frontend deve preservar os cookies retornados pelo servidor através dos mecanismos apropriados do cliente HTTP.
+
+Não deve depender da extração manual do identificador da sessão para implementar um mecanismo próprio de autenticação.
+
+#### Fluxo de autenticação
+
+```text
+Frontend
+    |
+    v
+GET /api/auth/csrf
+    |
+    | token e contexto de sessão
+    v
+POST /api/auth/login
+    |
+    | credenciais + CSRF
+    v
+Spring Security
+    |
+    | autenticação bem-sucedida
+    v
+Sessão autenticada
+    |
+    v
+GET /api/auth/me
+    |
+    v
+Identidade autenticada
+```
+
+Após a autenticação, o cliente deve obter um token CSRF adequado ao contexto atualizado antes de realizar novas operações protegidas.
+
+#### Fluxo de encerramento de sessão
+
+```text
+Frontend
+    |
+    v
+POST /api/auth/logout
+    |
+    | sessão + CSRF válido
+    v
+Spring Security
+    |
+    v
+Sessão invalidada
+    |
+    v
+200 OK
+```
+
+Uma consulta subsequente a `/api/auth/me` retorna `401 Unauthorized` enquanto não houver nova autenticação bem-sucedida.
+
+Quando o logout é rejeitado pela proteção CSRF, a operação não deve produzir a invalidação da sessão como efeito da rejeição.
+
+#### Responsabilidades da integração
+
+| Responsabilidade | Backend | Frontend |
+|------------------|---------|----------|
+| Validar credenciais | Sim | Não |
+| Gerenciar contexto autenticado no servidor | Sim | Não |
+| Validar autoridade de acesso | Sim | Não |
+| Validar propriedade de recursos | Sim | Não |
+| Emitir token CSRF | Sim | Não |
+| Validar token CSRF | Sim | Não |
+| Preservar cookies nas requisições | — | Sim |
+| Enviar token CSRF nas operações protegidas | — | Sim |
+| Representar o estado de autenticação na interface | — | Sim |
+| Interpretar respostas HTTP | Produz | Consome |
+
+O frontend pode utilizar informações de autenticação e autorização para controlar a apresentação da interface.
+
+Esse comportamento não substitui as verificações realizadas pelo backend.
+
+#### Tratamento de respostas no frontend
+
+O contrato HTTP deve permitir distinguir adequadamente:
+
+- ausência de autenticação;
+- credenciais inválidas;
+- acesso negado;
+- falhas CSRF;
+- conflitos de domínio;
+- falhas de infraestrutura.
+
+Uma resposta `401 Unauthorized` durante o login pode representar credenciais inválidas.
+
+Uma resposta `401 Unauthorized` durante a consulta de um recurso protegido pode representar ausência de autenticação.
+
+Uma resposta `403 Forbidden` pode representar falha CSRF ou ausência de autorização suficiente.
+
+A resposta `403` não implica automaticamente que a sessão deixou de existir.
+
+O cliente deve considerar o contexto da requisição e, quando necessário, consultar o estado da autenticação.
+
+A arquitetura não pressupõe que toda resposta `403 Forbidden` possa ser recuperada por uma nova obtenção de token CSRF.
+
+### 11.10. Limites de segurança do MVP
+
+A segurança implementada atende aos mecanismos definidos para o desenvolvimento e integração do MVP.
+
+O sucesso dos testes não constitui uma avaliação completa de segurança de produção.
+
+Uma futura implantação deverá considerar requisitos adicionais relacionados a:
+
+- transporte seguro por HTTPS;
+- configuração de cookies;
+- exposição de rede;
+- gerenciamento de credenciais e segredos;
+- observabilidade de segurança;
+- políticas operacionais de moderação;
+- configuração adequada de origens e integração entre aplicações;
+- backups e recuperação;
+- atualização de dependências.
+
+Esses pontos não devem ser interpretados como funcionalidades adicionais já implementadas.
 
 ## 12. Testes de arquitetura e integração
 
-A validação completa local de **28/11/2026** executou **495 testes com sucesso**, sem falhas, erros ou testes ignorados.
-
-A validação anterior de 21/11/2026, após a moderação, registrou 441 testes aprovados.
+A validação completa local de **14/12/2026**, na branch `fix/security-error-responses`, executou **504 testes com sucesso**, sem falhas, erros ou testes ignorados.
 
 Comando:
 
@@ -2430,7 +3223,7 @@ O script recria o banco dedicado de testes e executa `./mvnw clean verify`.
 Resultado:
 
 ```text
-Tests run: 495
+Tests run: 504
 Failures: 0
 Errors: 0
 Skipped: 0
@@ -2440,9 +3233,25 @@ BUILD SUCCESS
 
 A execução também concluiu o empacotamento do backend como JAR executável do Spring Boot.
 
-O GitHub Actions confirmou a aprovação dos checks do Pull Request de moderação e da execução posterior ao merge na `main`.
+### Histórico das validações
 
-A validação local da reconciliação está concluída. A aprovação do CI para essa branch ainda depende da abertura e validação do Pull Request.
+| Data | Etapa | Testes aprovados |
+|------|-------|------------------|
+| 21/11/2026 | Backend com moderação mínima | 441 |
+| 28/11/2026 | Conclusão do backend MVP com reconciliação | 495 |
+| 14/12/2026 | Correção das respostas HTTP de segurança | 504 |
+
+A reconciliação introduziu 54 testes adicionais em relação à validação de 21 de novembro de 2026.
+
+A correção das respostas de segurança introduziu nove novos testes de integração e ampliou as verificações de testes de autorização existentes.
+
+Os checks pré-merge e pós-merge do Pull Request #40 foram concluídos com sucesso, consolidando a implementação da reconciliação na branch `main`.
+
+A tag `backend-mvp-v0.1.0` permanece associada ao marco de 495 testes aprovados.
+
+A validação da correção de segurança com 504 testes corresponde às alterações da branch `fix/security-error-responses`.
+
+Sua integração definitiva à branch principal depende da conclusão do Pull Request e das verificações obrigatórias do CI.
 
 ### Cobertura arquitetural
 
@@ -2456,6 +3265,9 @@ A suíte valida:
 - autorização por papéis;
 - proteção CSRF;
 - contratos Spring MVC;
+- tratamento estruturado das respostas de segurança;
+- preservação dos status HTTP de segurança;
+- integração com servidor HTTP real;
 - armazenamento e leitura binária;
 - exclusões transacionais;
 - compensação de uploads em rollback;
@@ -2585,55 +3397,25 @@ RESTORED
 
 A implementação possui testes unitários, de persistência, HTTP e integração.
 
-**Domínio — `ModerationReportTests`**
+| Classe ou grupo | Responsabilidade validada |
+|-----------------|---------------------------|
+| `ModerationReportTests` | Estados, decisões e transições |
+| `ModerationServiceTests` | Operações de criação e regras de negócio |
+| `ModerationServiceStartReviewTests` | Início de análise e rejeição de transições inválidas |
+| `ModerationServiceResolveTests` | Decisões administrativas e regras de resolução |
+| `ModerationReportRepositoryTests` | Persistência das denúncias |
+| `ModerationAuditEntryTests` | Modelo dos eventos administrativos |
+| `ModerationAuditEntryRepositoryTests` | Persistência da auditoria |
+| `WorkReportControllerTests` | Contrato HTTP de registro de denúncias |
+| Testes dos controllers administrativos | Autenticação, autorização, parâmetros e respostas HTTP |
+| `AdminModerationResolveIntegrationTests` | Resolução, restrição, restauração e preservação da auditoria |
+| `ModerationResolveTransactionIntegrationTests` | Consistência transacional das operações de resolução |
+| `ModerationStartReviewConcurrencyIntegrationTests` | Transições concorrentes de análise |
+| `ModerationStartReviewTransactionIntegrationTests` | Comportamento transacional e rollback do início de análise |
 
-Valida estados, decisões e transições.
+Os testes de integração utilizam autenticação e persistência reais quando necessário.
 
-**Service — `ModerationServiceTests`**
-
-Valida operações de criação e regras de negócio.
-
-**Análise — `ModerationServiceStartReviewTests`**
-
-Valida início de análise e rejeição de transições inválidas.
-
-**Resolução — `ModerationServiceResolveTests`**
-
-Valida decisões administrativas e regras de resolução.
-
-**Persistência — `ModerationReportRepositoryTests`**
-
-Valida operações relacionadas à persistência das denúncias.
-
-**Auditoria — `ModerationAuditEntryTests` e `ModerationAuditEntryRepositoryTests`**
-
-Valida o modelo e a persistência de eventos administrativos.
-
-**HTTP — `WorkReportControllerTests`**
-
-Valida o contrato de registro de denúncias.
-
-**Administração — testes dos controllers de moderação**
-
-Validam autenticação, autorização, parâmetros, operações administrativas e respostas HTTP.
-
-**Integração — `AdminModerationResolveIntegrationTests`**
-
-Valida operações administrativas utilizando autenticação e persistência reais.
-
-Inclui restrição, restauração, transições inválidas, rejeição de operações duplicadas e preservação da auditoria.
-
-**Transações — `ModerationResolveTransactionIntegrationTests`**
-
-Valida a consistência das operações de resolução.
-
-**Concorrência — `ModerationStartReviewConcurrencyIntegrationTests`**
-
-Valida transições concorrentes de análise.
-
-**Rollback — `ModerationStartReviewTransactionIntegrationTests`**
-
-Valida o comportamento transacional do início de análise.
+A cobertura inclui rejeição de operações duplicadas e inválidas, preservação do histórico administrativo e rollback de alterações relacionais.
 
 ### Testes da reconciliação
 
@@ -2646,21 +3428,199 @@ Valida o comportamento transacional do início de análise.
 | `OrphanFileReconciliationRunnerTests` | Modos de execução e propagação de falhas |
 | `OrphanFileReconciliationRunnerConfigurationTests` | Ativação por profile e seleção do modo |
 
-Os testes de repository verificam a recuperação das referências de capas e páginas. Os testes de serviço verificam a aquisição do lock antes da gravação física e sua ausência nos uploads rejeitados.
+Os testes de repository verificam a recuperação das referências de capas e páginas.
 
-Os cenários de integração utilizam PostgreSQL e filesystem local. Incluem a possibilidade de um `dry-run` observar temporariamente um arquivo de upload não confirmado, a espera de uploads durante o lock exclusivo e a preservação de referências após a confirmação de um upload concorrente.
+Os testes de serviço verificam a aquisição do lock antes da gravação física e sua ausência nos uploads rejeitados.
 
-Foram realizadas seis validações operacionais via Maven: inventário vazio em `dry-run`, inventário com candidatos, exclusão, repetição da exclusão, modo inválido e modo padrão. O JAR executável também foi validado em `dry-run`, com um candidato sintético, preservação dos dois arquivos do diretório temporário, encerramento do contexto e código de saída `0`. O modo `delete` foi validado via Maven e por testes automatizados, não diretamente pelo JAR.
+Os cenários de integração utilizam PostgreSQL e filesystem local.
+
+Incluem:
+
+- possibilidade de um `dry-run` observar temporariamente um arquivo de upload não confirmado;
+- espera de uploads durante o lock exclusivo;
+- preservação de referências após a confirmação de um upload concorrente.
+
+Foram realizadas seis validações operacionais via Maven:
+
+1. inventário vazio em `dry-run`;
+2. inventário com candidatos;
+3. exclusão;
+4. repetição da exclusão;
+5. modo inválido;
+6. modo padrão.
+
+O JAR executável também foi validado em `dry-run`, com um candidato sintético, preservação dos dois arquivos do diretório temporário, encerramento do contexto e código de saída `0`.
+
+O modo `delete` foi validado via Maven e por testes automatizados, não diretamente pelo JAR.
+
+### Testes das respostas HTTP de segurança
+
+A correção das respostas de segurança utiliza duas camadas complementares de validação.
+
+| Classe | Responsabilidade |
+|--------|------------------|
+| `WebSecurityAuthorizationTests` | Regras de acesso e respostas de autorização |
+| `SecurityErrorResponseIntegrationTests` | Comportamento completo das respostas de segurança através de servidor HTTP real |
+
+#### Testes de autorização HTTP
+
+A classe `WebSecurityAuthorizationTests` mantém seis testes automatizados.
+
+As verificações existentes foram ampliadas para validar o comportamento das respostas produzidas pela configuração de segurança.
+
+Esses testes complementam as verificações de autenticação e autorização dos módulos de negócio.
+
+#### Testes com servidor HTTP real
+
+A classe `SecurityErrorResponseIntegrationTests` utiliza uma aplicação Spring Boot com servidor web real em uma porta aleatória.
+
+Essa estratégia permite exercitar:
+
+- cadeia real de filtros do Spring Security;
+- proteção CSRF;
+- processamento de login;
+- gerenciamento de cookies;
+- manutenção da sessão autenticada;
+- processamento de logout;
+- autorização HTTP;
+- respostas produzidas pelo servidor servlet.
+
+A utilização de um servidor HTTP real é relevante porque a inconsistência investigada envolvia o processamento interno de erros pelo ambiente servlet.
+
+Testes utilizando exclusivamente uma representação simulada da camada HTTP podem não reproduzir integralmente esse comportamento.
+
+Os nove cenários de regressão abrangem:
+
+1. tentativa de login sem token CSRF;
+2. tentativa de login com token CSRF inválido;
+3. tentativa de login com CSRF válido e credenciais inválidas;
+4. autenticação bem-sucedida;
+5. tentativa de logout sem CSRF, preservando a autenticação;
+6. logout bem-sucedido com CSRF válido;
+7. acesso anônimo a recurso protegido;
+8. acesso anônimo direto a `/error`;
+9. acesso anônimo à descoberta pública.
+
+A validação específica confirmou:
+
+```text
+SecurityErrorResponseIntegrationTests
+
+Tests run: 9
+Failures: 0
+Errors: 0
+Skipped: 0
+
+BUILD SUCCESS
+```
+
+A validação de `WebSecurityAuthorizationTests` confirmou:
+
+```text
+Tests run: 6
+Failures: 0
+Errors: 0
+Skipped: 0
+
+BUILD SUCCESS
+```
+
+Os seis testes de autorização já existentes não representam seis novos testes adicionados à contagem total.
+
+O aumento da suíte de 495 para 504 corresponde aos nove novos testes de integração.
+
+#### Regressão do contrato de segurança
+
+Os testes verificam que a correção não transforma recursos protegidos em recursos públicos.
+
+Também verificam que a proteção CSRF continua rejeitando requisições inválidas.
+
+O objetivo não é apenas confirmar o novo status `403`, mas demonstrar que os demais mecanismos continuam apresentando os comportamentos esperados.
+
+O acesso a recursos públicos permanece disponível.
+
+O acesso a recursos protegidos permanece condicionado à autenticação e à autorização.
+
+#### Validação operacional através do JAR
+
+Além dos testes automatizados, a aplicação foi executada diretamente através do JAR produzido pelo Maven.
+
+O ambiente utilizado incluiu:
+
+- Tomcat embarcado;
+- PostgreSQL real;
+- banco `metopa_test`;
+- credenciais configuradas explicitamente;
+- armazenamento temporário isolado;
+- servidor HTTP vinculado à interface `127.0.0.1`;
+- porta `8080`;
+- logs de segurança em nível `DEBUG` durante a investigação.
+
+As 18 migrations existentes foram validadas pelo Flyway.
+
+Foram executadas requisições HTTP reais através de `curl`.
+
+Resultados:
+
+| Cenário | Antes da correção | Depois da correção |
+|---------|-------------------|--------------------|
+| `GET /api/auth/me` sem autenticação | `401` | `401` |
+| `POST /api/auth/login` sem CSRF | `401` incorreto | `403` |
+| `GET /error` sem autenticação | `401` | `401` |
+
+As respostas apresentaram o formato `application/problem+json` e os campos estruturados esperados.
+
+A validação confirmou que o comportamento corrigido também está presente na aplicação empacotada, fora da execução dos testes automatizados.
+
+A realização dessa validação não modifica o contrato de execução do CLI de reconciliação.
 
 ### Isolamento do ambiente de testes
 
-O ambiente local separa o banco de desenvolvimento `metopa` do banco de testes `metopa_test`, utilizando o mesmo serviço PostgreSQL. O arquivo `src/test/resources/application.properties` desabilita a integração automática do Docker Compose, configura a URL de `metopa_test`, limita o pool Hikari e define `target/test-storage` como raiz padrão de testes. Cenários específicos podem sobrescrever essa raiz.
+O ambiente local separa o banco de desenvolvimento `metopa` do banco de testes `metopa_test`, utilizando o mesmo serviço PostgreSQL.
 
-O script `scripts/test-backend.sh` verifica a disponibilidade do PostgreSQL e a configuração do banco de desenvolvimento, recria somente `metopa_test` e configura o datasource por variáveis de ambiente. Sem argumentos, executa `clean verify`; com uma classe, executa `clean test` para essa classe. O Flyway recria o schema a partir das migrations versionadas.
+| Recurso | Desenvolvimento | Testes locais | CI |
+|---------|-----------------|---------------|----|
+| Banco | `metopa` | `metopa_test` | `metopa_ci` |
+| Storage padrão | `storage/` | `target/test-storage/` | `target/test-storage/` |
+| Persistência do ambiente | Persistente | Descartável | Temporária |
 
-O script isola execuções consecutivas, não cada teste individual. Não deve ser executado simultaneamente em mais de um processo que utilize o mesmo banco. Os testes de integração podem confirmar transações, de modo que o isolamento não depende exclusivamente de rollback automático.
+O arquivo:
 
-O acesso por Maven ou IDE fora do script exige configuração correta de credenciais e datasource e pode acumular registros entre execuções. Os bancos utilizam o mesmo servidor e usuário local, portanto a separação não constitui isolamento de privilégios.
+```text
+src/test/resources/application.properties
+```
+
+Desabilita a integração automática do Docker Compose, configura a URL de `metopa_test`, limita o pool Hikari e define `target/test-storage` como raiz padrão de testes.
+
+Cenários específicos podem sobrescrever essa raiz.
+
+O script:
+
+```text
+scripts/test-backend.sh
+```
+
+Verifica a disponibilidade do PostgreSQL e a configuração do banco de desenvolvimento, recria somente `metopa_test` e configura o datasource por variáveis de ambiente.
+
+Sem argumentos, executa `clean verify`.
+
+Com uma classe, executa `clean test` para essa classe.
+
+O Flyway recria o schema a partir das migrations versionadas.
+
+O script isola execuções consecutivas, não cada teste individual.
+
+Não deve ser executado simultaneamente em mais de um processo que utilize o mesmo banco.
+
+Os testes de integração podem confirmar transações, de modo que o isolamento não depende exclusivamente de rollback automático.
+
+O acesso por Maven ou IDE fora do script exige configuração correta de credenciais e datasource e pode acumular registros entre execuções.
+
+As variáveis exportadas pelo script permanecem no processo de execução correspondente e não são automaticamente propagadas ao terminal após sua conclusão.
+
+Os bancos utilizam o mesmo servidor e usuário local, portanto a separação não constitui isolamento de privilégios.
+
+Durante validações operacionais que utilizam `metopa_test`, a execução do servidor deve ser encerrada antes da recriação desse banco pelo script.
 
 ### Integração contínua do backend
 
@@ -2680,9 +3640,15 @@ Comando:
 ./mvnw -B -ntp clean verify
 ```
 
-O CI utiliza um serviço PostgreSQL próprio com banco `metopa_ci`, sem depender do Docker Compose local ou do script de recriação. As variáveis de ambiente do workflow substituem a URL local de testes e fornecem as credenciais do serviço.
+O CI utiliza um serviço PostgreSQL próprio com banco `metopa_ci`, sem depender do Docker Compose local ou do script de recriação.
+
+As variáveis de ambiente do workflow substituem a URL local de testes e fornecem as credenciais do serviço.
 
 O workflow valida Pull Requests direcionados à `main` e alterações integradas à branch principal.
+
+A branch `main` possui regras de proteção que exigem a utilização de Pull Requests e aprovação das verificações automatizadas obrigatórias antes do merge.
+
+O processo também inclui a validação posterior à integração na branch principal.
 
 A execução local continua recomendada antes de abrir Pull Requests.
 
@@ -2695,9 +3661,11 @@ Em especial:
 - testes de concorrência exercitam cenários definidos;
 - callbacks transacionais e reconciliação manual não eliminam todas as falhas de filesystem;
 - advisory locks protegem apenas os fluxos cooperativos no mesmo banco;
+- testes de respostas HTTP não representam uma avaliação completa de segurança;
 - a quantidade de testes não equivale a uma medição de cobertura de código;
 - a cobertura de moderação não substitui políticas futuras de operação;
-- o sucesso do CI não significa que mecanismos ainda planejados estejam implementados.
+- o sucesso do CI não significa que mecanismos ainda planejados estejam implementados;
+- a validação local não substitui a aprovação das verificações obrigatórias de integração.
 
 A estratégia completa está documentada em [TESTING.md](TESTING.md).
 
@@ -2718,16 +3686,26 @@ A evolução do Metopa segue algumas diretrizes:
 - introduzir abstrações conforme necessidades concretas;
 - desenvolver incrementos pequenos;
 - validar alterações com testes automatizados;
+- implementar testes de regressão para defeitos identificados;
 - registrar decisões e limitações arquiteturais;
 - priorizar paginação no banco;
 - documentar acoplamentos SQL;
 - avaliar otimizações com medições;
-- utilizar CI na integração das alterações.
+- preservar os mecanismos de segurança existentes durante correções;
+- validar os contratos de integração através de HTTP real quando necessário;
+- utilizar CI na integração das alterações;
+- preservar referências históricas relevantes do projeto.
 
 ### Estado atual do backend MVP
 
 As seguintes etapas do roadmap foram concluídas:
 
+- [x] Contas de usuários e autenticação baseada em sessão.
+- [x] Catálogo de obras.
+- [x] Gerenciamento de capas.
+- [x] Publicação e leitura de installments e páginas.
+- [x] Biblioteca pessoal.
+- [x] Progresso de leitura.
 - [x] Paginação da descoberta pública.
 - [x] Busca parcial por título.
 - [x] Combinação dos filtros de título e gênero.
@@ -2735,10 +3713,60 @@ As seguintes etapas do roadmap foram concluídas:
 - [x] Autorização administrativa por papéis.
 - [x] Restrição e restauração de obras.
 - [x] Auditoria administrativa.
-
 - [x] Reconciliação de arquivos órfãos.
+- [x] Isolamento do ambiente de testes.
+- [x] Integração contínua.
+- [x] Consolidação do marco `backend-mvp-v0.1.0`.
 
-O escopo funcional planejado para o backend MVP está implementado e validado localmente. A revisão documental, o Pull Request, o CI e a integração à `main` ainda fazem parte do fechamento da branch de reconciliação. A próxima fase funcional é o planejamento e implementação da interface do MVP.
+O escopo funcional planejado para o backend MVP está implementado, validado e integrado à branch `main`.
+
+O marco está identificado pelo commit `4bfc47e` e pela tag anotada `backend-mvp-v0.1.0`, criada em 29 de novembro de 2026.
+
+Esse marco permanece preservado como referência histórica.
+
+### Evolução decorrente da integração com o frontend
+
+A implementação do frontend ocorre em um repositório independente.
+
+A fundação técnica do frontend inclui:
+
+- configuração da arquitetura;
+- ferramentas de desenvolvimento;
+- integração contínua;
+- estrutura principal da aplicação;
+- design tokens;
+- componentes compartilhados;
+- infraestrutura compartilhada de comunicação HTTP.
+
+A branch `feature/http-client` foi integrada em 12 de dezembro de 2026 através do Pull Request #9 do frontend.
+
+O merge está identificado pelo commit `28a8fba`, com 146 testes automatizados aprovados e sucesso nas verificações pré-merge e pós-merge.
+
+A integração real identificou a necessidade de corrigir a representação das falhas CSRF no backend.
+
+A branch `fix/security-error-responses` implementa essa correção sem introduzir uma mudança na arquitetura de autenticação.
+
+Estado da correção:
+
+- [x] Reprodução da inconsistência.
+- [x] Identificação do processamento secundário de erro.
+- [x] Configuração explícita de `AccessDeniedHandler`.
+- [x] Preservação dos mecanismos existentes de segurança.
+- [x] Testes de regressão com servidor HTTP real.
+- [x] Validação completa local dos 504 testes.
+- [x] Validação operacional através do JAR.
+- [ ] Consolidação da documentação.
+- [ ] Integração à branch `main`.
+- [ ] Validação pós-merge.
+- [ ] Estabelecimento da nova referência de integração.
+
+A próxima etapa planejada no frontend é `feature/session-authentication`.
+
+Essa etapa utilizará os contratos de sessão, CSRF e respostas de segurança consolidados pelo backend.
+
+O desenvolvimento do frontend não elimina a necessidade de evolução incremental do backend.
+
+Defeitos, ajustes de contrato e necessidades arquiteturais identificados durante a integração devem ser avaliados e tratados sem descaracterizar as decisões existentes.
 
 ### Evoluções futuras possíveis
 
@@ -2753,7 +3781,9 @@ Outras necessidades poderão ser avaliadas posteriormente:
 - redução de consultas individuais na recuperação de resumos;
 - estratégias adicionais de pesquisa;
 - evolução dos recursos de moderação;
-- implementação da interface do MVP.
+- implementação e integração dos demais fluxos do frontend MVP;
+- evolução da infraestrutura de deployment;
+- avaliação de requisitos adicionais de segurança para produção.
 
 Essas possibilidades não constituem funcionalidades já implementadas.
 
@@ -2764,3 +3794,4 @@ A adoção de novas tecnologias deverá ser orientada por necessidades concretas
 - [README — Visão geral do Metopa](../README.md)
 - [API HTTP](API.md)
 - [Estratégia de testes](TESTING.md)
+- [Repositório do frontend](https://github.com/WardAndre/metopa-frontend)

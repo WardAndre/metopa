@@ -6,15 +6,39 @@ O projeto busca oferecer um ambiente onde criadores possam publicar e gerenciar 
 
 ## Status
 
-**Em desenvolvimento — escopo funcional do backend MVP implementado**
+**Em desenvolvimento — backend MVP concluído e frontend MVP em implementação**
 
 A primeira fase do Metopa utiliza infraestrutura local, sem dependência de serviços cloud pagos.
 
-O backend possui atualmente **495 testes automatizados aprovados na última validação local**, realizada em 28 de novembro de 2026 com `./scripts/test-backend.sh`, que executa `./mvnw clean verify` em um ambiente de testes isolado.
+O escopo funcional planejado para o backend MVP foi concluído e integrado à branch `main` em 28 de novembro de 2026, após a aprovação das verificações automatizadas do GitHub Actions.
 
-As funcionalidades planejadas para o backend MVP estão implementadas e validadas localmente. A integração da última etapa à branch `main` depende da revisão do Pull Request e da aprovação do CI. A implementação do frontend permanece pendente.
+A conclusão dessa etapa foi registrada pela tag anotada:
 
-A suíte cobre regras de domínio, persistência, autenticação, autorização, APIs HTTP, armazenamento de arquivos, transações, concorrência, descoberta pública, moderação administrativa e reconciliação de arquivos órfãos.
+```text
+backend-mvp-v0.1.0
+```
+
+Essa tag referencia o commit `4bfc47e`, correspondente ao merge do Pull Request #40, que introduziu a reconciliação de arquivos órfãos.
+
+O marco original do backend MVP possui 495 testes automatizados aprovados.
+
+Durante a implementação e integração do frontend, foi identificada uma inconsistência nas respostas HTTP de segurança relacionadas à proteção CSRF. A correção está sendo desenvolvida na branch `fix/security-error-responses`, preservando os mecanismos existentes de autenticação e autorização.
+
+O backend possui atualmente **504 testes automatizados aprovados na última validação local**, realizada em 14 de dezembro de 2026 com `./scripts/test-backend.sh`, que executa `./mvnw clean verify` em um ambiente de testes isolado.
+
+A correção também foi validada através de testes de integração com servidor HTTP real e da execução direta do JAR executável.
+
+A integração definitiva dessa correção à branch `main` depende da conclusão da revisão, da documentação e das verificações obrigatórias do CI.
+
+A tag `backend-mvp-v0.1.0` permanece preservada como referência histórica da conclusão do backend MVP. Uma nova referência de integração será estabelecida após a conclusão da correção.
+
+O frontend é desenvolvido em um repositório independente:
+
+- [Metopa Frontend](https://github.com/WardAndre/metopa-frontend)
+
+A fundação técnica do frontend está implementada, incluindo a infraestrutura compartilhada de comunicação HTTP. A próxima etapa de integração corresponde aos fluxos de autenticação baseada em sessão.
+
+A suíte de testes do backend cobre regras de domínio, persistência, autenticação, autorização, APIs HTTP, armazenamento de arquivos, transações, concorrência, descoberta pública, moderação administrativa e reconciliação de arquivos órfãos.
 
 O projeto possui integração contínua com GitHub Actions para validar Pull Requests e alterações integradas à branch `main`.
 
@@ -22,9 +46,9 @@ O projeto possui integração contínua com GitHub Actions para validar Pull Req
 
 ### Backend
 
-- Java 25
+- Java 25 LTS
 - Spring Boot 4.1.1
-- Spring Modulith
+- Spring Modulith 2.1.1
 - Spring Web MVC
 - Spring Data JPA / Hibernate
 - Spring Security
@@ -45,13 +69,14 @@ O projeto possui integração contínua com GitHub Actions para validar Pull Req
 - Mockito
 - Spring Test
 - Testes unitários e de integração
+- Testes de integração com servidor HTTP real
 - GitHub Actions (CI)
 
 ## Arquitetura
 
 O Metopa utiliza uma arquitetura de **monólito modular**, implementada com Spring Modulith.
 
-Essa abordagem permite desenvolver o MVP como uma única aplicação, mantendo responsabilidades, dependências e limites explícitos entre os módulos.
+Essa abordagem permite desenvolver o backend como uma única aplicação, mantendo responsabilidades, dependências e limites explícitos entre os módulos.
 
 Os módulos atuais são:
 
@@ -78,19 +103,59 @@ metopa
 | `moderation` | Denúncias, análise administrativa, decisões, restrições, restaurações e auditoria |
 | `reconciliation` | Inventário e reconciliação manual de arquivos órfãos, com proteção contra uploads concorrentes |
 
-O Spring Modulith é utilizado para verificar os limites e as dependências entre os módulos. O projeto utiliza o starter core, o suporte de runtime e o starter de testes. O starter JPA de eventos do Spring Modulith não é utilizado, pois o MVP não depende de um registro persistente de publicação de eventos. A persistência de domínio continua utilizando Spring Data JPA / Hibernate.
+O Spring Modulith é utilizado para verificar os limites e as dependências entre os módulos.
+
+O projeto utiliza o starter core, o suporte de runtime e o starter de testes. O starter JPA de eventos do Spring Modulith não é utilizado, pois o MVP não depende de um registro persistente de publicação de eventos.
+
+A persistência de domínio continua utilizando Spring Data JPA / Hibernate.
 
 Os dados estruturados são persistidos no PostgreSQL. Arquivos binários, como páginas e capas, são armazenados separadamente através da abstração `BinaryStorage`.
 
 O identificador interno de armazenamento (`storageKey`) não é exposto pelos endpoints públicos.
 
-O módulo `reconciliation` depende das interfaces públicas de `media`, `catalog` e `publication` para identificar arquivos sem referência no banco. A execução ocorre por CLI, com o profile `reconciliation`, sem inicializar o servidor HTTP. A exclusão é coordenada com os uploads através de PostgreSQL Advisory Locks transacionais.
+O módulo `reconciliation` depende das interfaces públicas de `media`, `catalog` e `publication` para identificar arquivos sem referência no banco.
+
+A execução ocorre por CLI, com o profile `reconciliation`, sem inicializar o servidor HTTP. A exclusão é coordenada com os uploads através de PostgreSQL Advisory Locks transacionais.
 
 A descoberta pública utiliza consultas paginadas no PostgreSQL, com filtros aplicados antes da paginação. Os resultados são ordenados pela atualização mais recente de um installment publicado.
 
 O controle de visibilidade das obras é responsabilidade do módulo `catalog`. Os módulos que disponibilizam conteúdo público consultam essa informação para impedir a exposição de obras restritas.
 
 A moderação coordena operações administrativas entre os módulos, preservando suas responsabilidades e utilizando transações para manter a consistência dos dados.
+
+### Arquitetura de segurança HTTP
+
+A configuração de segurança HTTP pertence ao módulo `identity`.
+
+O Spring Security é responsável pela autenticação, autorização, gerenciamento de sessões HTTP e proteção CSRF.
+
+A configuração utiliza:
+
+- `AuthenticationProvider` para autenticação de usuários.
+- `SecurityFilterChain` para configuração dos filtros e regras de acesso.
+- `AuthenticationEntryPoint` para respostas de autenticação obrigatória.
+- `AccessDeniedHandler` para respostas de acesso negado.
+- Handlers de sucesso e falha para autenticação.
+- Handler de sucesso para encerramento de sessão.
+
+As falhas de segurança tratadas por esses handlers retornam respostas estruturadas no formato `application/problem+json`.
+
+O tratamento direto das respostas de acesso negado preserva o status HTTP original, evitando que um processamento secundário de erro transforme uma rejeição `403 Forbidden` em uma resposta `401 Unauthorized`.
+
+A correção não modifica os limites entre módulos, as regras de autorização existentes ou o modelo de autenticação baseado em sessão.
+
+### Integração com o frontend
+
+O Metopa adota uma organização baseada em repositórios independentes:
+
+- Backend: [metopa](https://github.com/WardAndre/metopa)
+- Frontend: [metopa-frontend](https://github.com/WardAndre/metopa-frontend)
+
+O backend permanece responsável pelas regras de negócio, persistência, autenticação, autorização e exposição da API HTTP.
+
+O frontend utiliza React, TypeScript e Vite, com uma arquitetura SPA baseada em renderização no cliente.
+
+A API constitui a fronteira de integração entre as aplicações. Cada repositório possui seu próprio ciclo de desenvolvimento, documentação, testes, integração contínua e versionamento.
 
 Para informações detalhadas, consulte [Arquitetura](docs/ARCHITECTURE.md).
 
@@ -102,9 +167,13 @@ Para informações detalhadas, consulte [Arquitetura](docs/ARCHITECTURE.md).
 - Armazenamento seguro de senhas com bcrypt.
 - Autenticação baseada em sessão HTTP.
 - Proteção CSRF para operações que alteram estado.
+- Disponibilização do token CSRF por endpoint dedicado.
 - Login, logout e consulta do usuário autenticado.
 - Papéis de acesso `USER` e `ADMIN`.
 - Autorização administrativa baseada em `ROLE_ADMIN`.
+- Respostas estruturadas para falhas de autenticação e autorização.
+- Preservação das respostas `403 Forbidden` para requisições rejeitadas pela proteção CSRF.
+- Diferenciação entre credenciais inválidas, ausência de autenticação e acesso negado.
 
 ### Catálogo de obras
 
@@ -137,7 +206,7 @@ Para informações detalhadas, consulte [Arquitetura](docs/ARCHITECTURE.md).
 - Exclusão de páginas em installments `DRAFT`.
 - Publicação de installments que possuam pelo menos uma página.
 - Leitura pública de installments publicados.
-- Acesso administrativo a drafts pelo proprietário.
+- Acesso de gerenciamento a drafts pelo proprietário.
 - Bloqueio de alterações em installments publicados.
 - Bloqueio de acesso público a obras, capas, installments e páginas de obras `RESTRICTED`.
 - Restauração do acesso público quando a visibilidade da obra retorna para `PUBLIC`.
@@ -170,16 +239,18 @@ Para informações detalhadas, consulte [Arquitetura](docs/ARCHITECTURE.md).
 - Bloqueio pessimista e transações para coordenar alterações concorrentes.
 - Rollback de operações que não possam ser concluídas integralmente.
 
-A restauração administrativa não elimina o histórico da denúncia. Uma denúncia resolvida com `WORK_RESTRICTED` permanece com essa decisão, enquanto a restauração é registrada como uma nova ação de auditoria.
+A restauração administrativa não elimina o histórico da denúncia.
+
+Uma denúncia resolvida com `WORK_RESTRICTED` permanece com essa decisão, enquanto a restauração é registrada como uma nova ação de auditoria.
 
 ### Persistência e consistência
 
 - Migrations versionadas com Flyway.
 - Restrições de integridade no PostgreSQL.
 - Bloqueio pessimista para coordenar operações concorrentes.
-- Exclusão física de arquivos somente após commit nas operações de remoção.
+- Exclusão física de arquivos somente após commit nas operações convencionais de remoção.
 - Compensação de uploads de capas e páginas em caso de rollback.
-- Preservação de registros e arquivos em transações revertidas.
+- Preservação de registros e arquivos em transações revertidas, conforme as regras de compensação implementadas.
 - Consultas SQL paginadas para descoberta pública, com filtros e contagem de resultados no banco de dados.
 - Persistência transacional das decisões de moderação e alterações de visibilidade.
 - Auditoria persistente das ações administrativas.
@@ -196,7 +267,9 @@ A restauração administrativa não elimina o histórico da denúncia. Uma denú
 - Coordenação com uploads concorrentes através de locks compartilhados e exclusivos no PostgreSQL.
 - Possibilidade de repetir a reconciliação após falhas, com reavaliação dos candidatos.
 
-A reconciliação trata arquivos físicos sem referência no banco, incluindo resíduos de falhas de compensação. Não restaura arquivos ausentes nem modifica referências persistidas.
+A reconciliação trata arquivos físicos sem referência no banco, incluindo resíduos de falhas de compensação.
+
+Não restaura arquivos ausentes nem modifica referências persistidas.
 
 ## Requisitos
 
@@ -212,6 +285,16 @@ O Maven Wrapper está incluído no repositório, portanto não é necessário in
 ## Executando localmente
 
 ### 1. Iniciar o PostgreSQL
+
+A configuração do Docker Compose utiliza as variáveis de ambiente:
+
+```dotenv
+POSTGRES_DB=metopa
+POSTGRES_USER=metopa
+POSTGRES_PASSWORD=<local-password>
+```
+
+As credenciais devem ser configuradas localmente, por exemplo, através de um arquivo `.env`, sem serem versionadas no repositório.
 
 Na raiz do projeto:
 
@@ -243,7 +326,53 @@ http://localhost:8080
 
 As migrations pendentes são aplicadas automaticamente pelo Flyway durante a inicialização.
 
-### 3. Encerrar a infraestrutura
+### 3. Executar a aplicação pelo JAR
+
+Após a validação completa descrita na seção [Testes](#testes), o JAR executável estará disponível em:
+
+```text
+target/metopa-0.0.1-SNAPSHOT.jar
+```
+
+Ao executar diretamente o JAR, a conexão com o PostgreSQL pode ser configurada explicitamente através de variáveis de ambiente.
+
+O exemplo abaixo utiliza o banco de desenvolvimento, recuperando as credenciais do container sem exibi-las:
+
+```bash
+(
+    set -e
+
+    DB_USER=$(docker compose exec -T postgres sh -c \
+      'printf %s "$POSTGRES_USER"')
+
+    DB_PASSWORD=$(docker compose exec -T postgres sh -c \
+      'printf %s "$POSTGRES_PASSWORD"')
+
+    test -n "$DB_USER"
+    test -n "$DB_PASSWORD"
+
+    export SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/metopa
+    export SPRING_DATASOURCE_USERNAME="$DB_USER"
+    export SPRING_DATASOURCE_PASSWORD="$DB_PASSWORD"
+
+    export SPRING_DOCKER_COMPOSE_ENABLED=false
+    export METOPA_STORAGE_ROOT=storage
+
+    java -jar target/metopa-0.0.1-SNAPSHOT.jar \
+      --server.address=127.0.0.1 \
+      --server.port=8080
+)
+```
+
+O exemplo restringe o servidor à interface de loopback, sendo destinado ao desenvolvimento local.
+
+A configuração do datasource precisa corresponder ao ambiente utilizado. O JAR não deve depender das propriedades exclusivas dos testes ou de variáveis exportadas internamente pelo script `test-backend.sh`.
+
+As variáveis do exemplo permanecem restritas ao subshell.
+
+Para encerrar a aplicação em execução no terminal, utilize `Ctrl+C`.
+
+### 4. Encerrar a infraestrutura
 
 ```bash
 docker compose down
@@ -251,11 +380,17 @@ docker compose down
 
 Esse comando encerra os containers sem remover o volume persistente do PostgreSQL.
 
-### 4. Executar a reconciliação de arquivos órfãos
+### 5. Executar a reconciliação de arquivos órfãos
 
-A reconciliação utiliza a mesma configuração de banco e armazenamento do ambiente que será reconciliado. Por padrão, o armazenamento local utiliza `storage/`, relativo ao diretório de execução. O caminho pode ser configurado com `metopa.storage.root`.
+A reconciliação utiliza a mesma configuração de banco e armazenamento do ambiente que será reconciliado.
 
-**Atenção:** o banco de dados e o diretório de armazenamento devem pertencer ao mesmo ambiente. Nunca utilize o banco `metopa_test` ou `metopa_ci` para reconciliar o armazenamento de desenvolvimento ou de produção. Uma combinação incorreta pode classificar arquivos válidos como órfãos e causar perda de dados no modo `delete`.
+Por padrão, o armazenamento local utiliza `storage/`, relativo ao diretório de execução. O caminho pode ser configurado com `metopa.storage.root`.
+
+**Atenção:** o banco de dados e o diretório de armazenamento devem pertencer ao mesmo ambiente.
+
+Nunca utilize o banco `metopa_test` ou `metopa_ci` para reconciliar o armazenamento de desenvolvimento ou de produção.
+
+Uma combinação incorreta pode classificar arquivos válidos como órfãos e causar perda de dados no modo `delete`.
 
 Com o PostgreSQL local em execução, na raiz do projeto e com a configuração de desenvolvimento correspondente ao diretório `storage/`, execute a simulação:
 
@@ -265,7 +400,11 @@ Com o PostgreSQL local em execução, na raiz do projeto e com a configuração 
   -Dspring-boot.run.arguments="--metopa.storage.root=storage --metopa.reconciliation.mode=dry-run"
 ```
 
-O modo `dry-run` é o padrão quando `metopa.reconciliation.mode` não é definido. Ele lista os candidatos sem excluir arquivos. Como não adquire o lock exclusivo, pode identificar temporariamente arquivos de uploads ainda não confirmados pelo banco. O resultado não é uma autorização permanente para excluir os caminhos listados.
+O modo `dry-run` é o padrão quando `metopa.reconciliation.mode` não é definido.
+
+Ele lista os candidatos sem excluir arquivos.
+
+Como não adquire o lock exclusivo, pode identificar temporariamente arquivos de uploads ainda não confirmados pelo banco. O resultado não é uma autorização permanente para excluir os caminhos listados.
 
 Exemplo de saída:
 
@@ -282,13 +421,17 @@ Somente após verificar a correspondência entre banco e armazenamento, revisar 
   -Dspring-boot.run.arguments="--metopa.storage.root=storage --metopa.reconciliation.mode=delete"
 ```
 
-O modo `delete` adquire um lock exclusivo transacional, refaz a identificação dos candidatos e processa apenas os arquivos sem referência. Uploads que utilizam o guard compartilhado aguardam a liberação do lock. Uma falha interrompe o processamento; exclusões físicas já realizadas não são revertidas pelo rollback do banco.
+O modo `delete` adquire um lock exclusivo transacional, refaz a identificação dos candidatos e processa apenas os arquivos sem referência.
 
-#### Execução pelo JAR
+Uploads que utilizam o guard compartilhado aguardam a liberação do lock.
 
-Após a validação completa descrita na seção [Testes](#testes), o JAR executável estará disponível em `target/metopa-0.0.1-SNAPSHOT.jar`.
+Uma falha interrompe o processamento. Exclusões físicas já realizadas não são revertidas pelo rollback do banco.
 
-O JAR pode utilizar uma conexão JDBC configurada explicitamente. O exemplo abaixo executa apenas o `dry-run` no ambiente local de desenvolvimento, recuperando as credenciais do container sem exibi-las. Execute na raiz do projeto, com o PostgreSQL ativo e somente se `storage/` corresponder ao banco `metopa`:
+#### Execução da reconciliação pelo JAR
+
+O exemplo abaixo executa apenas o `dry-run` no ambiente local de desenvolvimento.
+
+Execute na raiz do projeto, com o PostgreSQL ativo e somente se `storage/` corresponder ao banco `metopa`:
 
 ```bash
 (
@@ -296,6 +439,7 @@ O JAR pode utilizar uma conexão JDBC configurada explicitamente. O exemplo abai
 
     DB_USER=$(docker compose exec -T postgres sh -c \
       'printf %s "$POSTGRES_USER"')
+
     DB_PASSWORD=$(docker compose exec -T postgres sh -c \
       'printf %s "$POSTGRES_PASSWORD"')
 
@@ -316,13 +460,140 @@ O JAR pode utilizar uma conexão JDBC configurada explicitamente. O exemplo abai
 
 Para uma exclusão intencional pelo JAR, o modo correspondente é `--metopa.reconciliation.mode=delete`, sujeito às mesmas verificações e precauções descritas acima.
 
-A execução encerra o contexto Spring após a conclusão, sem iniciar o servidor HTTP e sem encerrar o container PostgreSQL. Uma execução bem-sucedida retorna código de saída `0`; modos inválidos ou falhas de processamento resultam em erro. A inicialização pode aplicar migrations pendentes, inclusive no modo `dry-run`.
+A execução encerra o contexto Spring após a conclusão, sem iniciar o servidor HTTP e sem encerrar o container PostgreSQL.
+
+Uma execução bem-sucedida retorna código de saída `0`. Modos inválidos ou falhas de processamento resultam em erro.
+
+A inicialização pode aplicar migrations pendentes, inclusive no modo `dry-run`.
 
 A implementação, as condições de segurança e as limitações da reconciliação estão descritas em [Arquitetura](docs/ARCHITECTURE.md).
 
 ## API HTTP
 
-O Metopa expõe uma API REST para gerenciamento de contas, obras, publicações, bibliotecas, progresso de leitura e moderação administrativa.
+O Metopa expõe uma API REST para gerenciamento de contas, autenticação, obras, publicações, bibliotecas, progresso de leitura e moderação administrativa.
+
+### Endpoints de autenticação
+
+```http
+GET  /api/auth/csrf
+POST /api/auth/login
+GET  /api/auth/me
+POST /api/auth/logout
+```
+
+| Método e endpoint | Responsabilidade |
+|-------------------|------------------|
+| `GET /api/auth/csrf` | Obtenção do token CSRF |
+| `POST /api/auth/login` | Autenticação do usuário |
+| `GET /api/auth/me` | Consulta do usuário autenticado |
+| `POST /api/auth/logout` | Encerramento da sessão autenticada |
+
+A autenticação utiliza sessões HTTP gerenciadas pelo Spring Security.
+
+O login recebe as credenciais no formato:
+
+```text
+application/x-www-form-urlencoded
+```
+
+O cliente precisa preservar os cookies de sessão e enviar um token CSRF válido nas requisições que exigem essa proteção.
+
+O fluxo esperado de autenticação consiste em:
+
+1. Obter o token através de `GET /api/auth/csrf`.
+2. Preservar o cookie de sessão recebido.
+3. Enviar as credenciais e o token CSRF para `POST /api/auth/login`.
+4. Consultar o usuário autenticado através de `GET /api/auth/me`.
+5. Obter um novo token CSRF após a autenticação, antes da próxima operação protegida.
+6. Preservar a sessão nas requisições subsequentes.
+7. Executar `POST /api/auth/logout` com um token CSRF válido para encerrar a sessão.
+8. Obter um novo token CSRF quando necessário após o logout.
+
+A presença de um cookie `JSESSIONID` não implica que o usuário esteja autenticado.
+
+A verificação do estado de autenticação deve utilizar o endpoint `GET /api/auth/me`.
+
+### Respostas HTTP de segurança
+
+As falhas de autenticação e autorização tratadas pelo Spring Security utilizam respostas estruturadas no formato:
+
+```text
+application/problem+json
+```
+
+O contrato distingue ausência de autenticação, falha de autenticação e acesso negado.
+
+| Cenário | Status HTTP | Título da resposta |
+|---------|-------------|--------------------|
+| Acesso anônimo a recurso protegido | `401 Unauthorized` | `Authentication required` |
+| Credenciais inválidas com CSRF válido | `401 Unauthorized` | `Authentication failed` |
+| Login sem token CSRF | `403 Forbidden` | `Access denied` |
+| Login com token CSRF inválido | `403 Forbidden` | `Access denied` |
+| Logout sem token CSRF | `403 Forbidden` | `Access denied` |
+| Usuário autenticado sem autorização suficiente | `403 Forbidden` | `Access denied` |
+| Login bem-sucedido | `200 OK` | — |
+| Logout bem-sucedido | `200 OK` | — |
+
+#### Autenticação obrigatória
+
+Exemplo de resposta para uma consulta anônima a um recurso protegido:
+
+```http
+HTTP/1.1 401 Unauthorized
+Content-Type: application/problem+json
+```
+
+```json
+{
+  "title": "Authentication required",
+  "status": 401,
+  "detail": "Authentication is required to access this resource."
+}
+```
+
+#### Credenciais inválidas
+
+Exemplo de resposta para uma tentativa de login com credenciais inválidas e token CSRF válido:
+
+```http
+HTTP/1.1 401 Unauthorized
+Content-Type: application/problem+json
+```
+
+```json
+{
+  "title": "Authentication failed",
+  "status": 401,
+  "detail": "Invalid username or password."
+}
+```
+
+#### Acesso negado
+
+Exemplo de resposta para uma requisição rejeitada pela proteção CSRF:
+
+```http
+HTTP/1.1 403 Forbidden
+Content-Type: application/problem+json
+```
+
+```json
+{
+  "title": "Access denied",
+  "status": 403,
+  "detail": "Access to this resource is denied."
+}
+```
+
+A proteção CSRF pode rejeitar uma requisição antes que as credenciais sejam avaliadas ou que a autorização baseada em sessão seja processada.
+
+Por esse motivo, uma requisição contendo simultaneamente credenciais inválidas e ausência de token CSRF pode retornar `403 Forbidden`, pois a validação CSRF ocorre antes da autenticação.
+
+O frontend não deve interpretar toda resposta `403 Forbidden` como ausência de sessão autenticada.
+
+Uma rejeição de logout por ausência de token CSRF não encerra, por si só, a sessão autenticada existente.
+
+Os contratos detalhados de autenticação e tratamento de erros estão documentados em [API](docs/API.md).
 
 ### Endpoints públicos
 
@@ -330,9 +601,12 @@ O Metopa expõe uma API REST para gerenciamento de contas, obras, publicações,
 POST /api/users
 GET  /api/works
 GET  /api/works/{workId}
+GET  /api/works/{workId}/cover
 GET  /api/installments/{installmentId}
 GET  /api/pages/{pageId}/content
 ```
+
+Os endpoints públicos não exigem autenticação, mas continuam sujeitos às demais regras de segurança aplicáveis, incluindo a proteção CSRF nas operações que alteram estado.
 
 O acesso público ao conteúdo depende do estado de publicação e da visibilidade da obra.
 
@@ -416,11 +690,8 @@ As operações administrativas de moderação são disponibilizadas em:
 
 ```http
 GET  /api/admin/moderation/reports
-
 POST /api/admin/moderation/reports/{reportId}/start-review
-
 POST /api/admin/moderation/reports/{reportId}/resolve
-
 POST /api/admin/moderation/reports/{reportId}/restore
 ```
 
@@ -470,15 +741,19 @@ O Metopa utiliza testes unitários e de integração para validar regras de neg�
 
 ### Executando os testes
 
-Os testes de integração utilizam PostgreSQL real. O ambiente local de testes utiliza um banco exclusivo (`metopa_test`) na mesma instância PostgreSQL do desenvolvimento, sem necessidade de um segundo container.
+Os testes de integração utilizam PostgreSQL real.
+
+O ambiente local de testes utiliza um banco exclusivo (`metopa_test`) na mesma instância PostgreSQL do desenvolvimento, sem necessidade de um segundo container.
 
 | Recurso | Desenvolvimento local | Testes locais | CI |
-|---------|----------------------|---------------|----|
+|---------|-----------------------|---------------|----|
 | Banco | `metopa` | `metopa_test` | `metopa_ci` |
 | Storage padrão | `storage/` | `target/test-storage/` | `target/test-storage/` |
 | Ciclo de vida do banco | Persistente | Recriado antes de cada execução do script | Temporário |
 
-Os testes que precisam de um diretório específico podem sobrescrever `metopa.storage.root`. Os diretórios de testes ficam em `target/` ou em diretórios temporários isolados, conforme o cenário.
+Os testes que precisam de um diretório específico podem sobrescrever `metopa.storage.root`.
+
+Os diretórios de testes ficam em `target/` ou em diretórios temporários isolados, conforme o cenário.
 
 Com o PostgreSQL em execução, utilize o script versionado para executar a validação completa antes de abrir um Pull Request:
 
@@ -486,9 +761,24 @@ Com o PostgreSQL em execução, utilize o script versionado para executar a vali
 ./scripts/test-backend.sh
 ```
 
-**Atenção:** o script exclui e recria integralmente o banco `metopa_test` a cada execução. Esse banco deve conter somente dados descartáveis de testes. Não execute duas instâncias do script simultaneamente e não utilize o banco de testes em outra aplicação durante sua execução.
+**Atenção:** o script exclui e recria integralmente o banco `metopa_test` a cada execução.
 
-O script verifica a disponibilidade do PostgreSQL, valida o nome do banco de desenvolvimento, recupera as credenciais do container, recria exclusivamente o banco de testes, configura o datasource e executa `./mvnw clean verify`. O Flyway reconstrói o schema e o Maven remove os artefatos anteriores de `target/`, executa os testes e empacota a aplicação.
+Esse banco deve conter somente dados descartáveis de testes.
+
+Não execute duas instâncias do script simultaneamente e não utilize o banco de testes em outra aplicação durante sua execução.
+
+O script:
+
+1. Verifica a disponibilidade do PostgreSQL.
+2. Valida o nome do banco de desenvolvimento.
+3. Recupera as credenciais do container.
+4. Recria exclusivamente o banco de testes.
+5. Configura o datasource de testes.
+6. Desabilita a integração automática com Docker Compose.
+7. Executa `./mvnw clean verify`.
+8. Propaga o código de saída do Maven.
+
+O Flyway reconstrói o schema e o Maven remove os artefatos anteriores de `target/`, executa os testes e empacota a aplicação.
 
 Para executar uma classe específica, também com recriação do banco de testes:
 
@@ -496,7 +786,21 @@ Para executar uma classe específica, também com recriação do banco de testes
 ./scripts/test-backend.sh OrphanFileReconciliationIntegrationTests
 ```
 
-Nesse caso, o script executa `./mvnw clean test` com o filtro `-Dtest` da classe informada. O script aceita apenas um nome de classe opcional e propaga o código de saída do Maven.
+Para executar os testes de regressão das respostas HTTP de segurança:
+
+```bash
+./scripts/test-backend.sh SecurityErrorResponseIntegrationTests
+```
+
+Para executar os testes de autorização HTTP:
+
+```bash
+./scripts/test-backend.sh WebSecurityAuthorizationTests
+```
+
+Nesses casos, o script executa `./mvnw clean test` com o filtro `-Dtest` da classe informada.
+
+O script aceita apenas um nome de classe opcional.
 
 Testes unitários que não dependem do banco podem ser executados diretamente pelo Maven, sem recriar o PostgreSQL:
 
@@ -510,16 +814,24 @@ Para executar apenas um método de teste unitário:
 ./mvnw '-Dtest=PublicationServiceTests#shouldCreatePageForWorkOwner' test
 ```
 
-A execução direta de testes de integração pelo Maven ou pela IDE exige configuração explícita do datasource de testes e suas credenciais. A integração automática com Docker Compose está desabilitada em `src/test/resources/application.properties` para evitar que a conexão do container substitua o datasource de testes. O script local fornece as credenciais sem armazená-las no código-fonte.
+A execução direta de testes de integração pelo Maven ou pela IDE exige configuração explícita do datasource de testes e suas credenciais.
 
-A recriação do banco elimina o acúmulo de dados entre execuções do script, mas não garante isolamento individual de todos os testes dentro da mesma suíte. O GitHub Actions utiliza seu próprio banco temporário e não executa o script local.
+A integração automática com Docker Compose está desabilitada em `src/test/resources/application.properties` para evitar que a conexão do container substitua o datasource de testes.
+
+O script local fornece as credenciais sem armazená-las no código-fonte.
+
+As variáveis de ambiente exportadas pelo script não permanecem disponíveis no terminal após sua execução. Portanto, executar posteriormente `./mvnw clean verify` sem configurar novamente o datasource não é equivalente a executar `./scripts/test-backend.sh`.
+
+A recriação do banco elimina o acúmulo de dados entre execuções do script, mas não garante isolamento individual de todos os testes dentro da mesma suíte.
+
+O GitHub Actions utiliza seu próprio banco temporário e não executa o script local.
 
 ### Última validação local
 
-Resultado de `./scripts/test-backend.sh` (`./mvnw clean verify`) em **28 de novembro de 2026**:
+Resultado de `./scripts/test-backend.sh` (`./mvnw clean verify`) em **14 de dezembro de 2026**, na branch `fix/security-error-responses`:
 
 ```text
-Tests run: 495
+Tests run: 504
 Failures: 0
 Errors: 0
 Skipped: 0
@@ -527,18 +839,198 @@ Skipped: 0
 BUILD SUCCESS
 ```
 
-A execução confirmou a compilação do projeto, a aprovação dos testes e a geração do JAR executável do Spring Boot, com código de saída `0`, duração total de 2 min 55 s e artefato de aproximadamente 60 MB.
+A execução confirmou:
 
-A validação anterior, em 21 de novembro de 2026, registrou 441 testes aprovados. A nova suíte possui 54 testes adicionais em relação àquela validação.
+- Compilação do projeto.
+- Aprovação dos testes automatizados.
+- Ausência de falhas e erros.
+- Geração do JAR executável do Spring Boot.
+- Duração total de aproximadamente 2 min 14 s.
 
-A reconciliação também foi validada operacionalmente através de seis execuções via Maven: simulação com inventário vazio, simulação com candidatos, exclusão, repetição da exclusão, rejeição de modo inválido e utilização do modo padrão. A execução direta pelo JAR foi validada em `dry-run`, utilizando o banco de testes e um diretório temporário com arquivos sintéticos: um candidato identificado, nenhum arquivo removido e código de saída `0`. O modo `delete` foi validado via Maven e por testes de integração, não diretamente pelo JAR.
+O artefato gerado está disponível em:
 
-A suíte cobre:
+```text
+target/metopa-0.0.1-SNAPSHOT.jar
+```
+
+#### Histórico das principais validações
+
+| Data | Marco | Testes aprovados |
+|------|-------|------------------|
+| 21/11/2026 | Backend com moderação mínima | 441 |
+| 28/11/2026 | Conclusão do escopo funcional do backend MVP | 495 |
+| 14/12/2026 | Correção das respostas HTTP de segurança | 504 |
+
+A implementação da reconciliação introduziu 54 testes adicionais em relação à validação de 21 de novembro de 2026.
+
+A correção das respostas HTTP de segurança introduziu nove novos testes de integração e ampliou as verificações de testes de autorização existentes.
+
+A suíte possui 63 testes adicionais em relação à validação de 21 de novembro de 2026.
+
+### Validação das respostas HTTP de segurança
+
+A correção foi desenvolvida após a reprodução de uma inconsistência observada durante a integração real entre frontend e backend.
+
+Uma tentativa de login sem token CSRF era inicialmente rejeitada com HTTP `403 Forbidden`.
+
+O processamento interno subsequente de `/error`, sujeito às regras existentes de autenticação, resultava em uma resposta HTTP `401 Unauthorized`.
+
+A classe `SecurityErrorResponseIntegrationTests` utiliza um servidor HTTP real inicializado pelo Spring Boot em uma porta aleatória.
+
+Essa abordagem permite validar o comportamento completo da aplicação, incluindo os filtros do Spring Security e o processamento HTTP realizado pelo servidor servlet.
+
+Os nove cenários de regressão cobrem:
+
+- Login sem token CSRF.
+- Login com token CSRF inválido.
+- Tentativa de login com credenciais inválidas e CSRF válido.
+- Login bem-sucedido.
+- Logout sem token CSRF, preservando a sessão autenticada.
+- Logout bem-sucedido com token CSRF válido.
+- Consulta anônima a recurso protegido.
+- Acesso anônimo direto a `/error`.
+- Acesso anônimo à descoberta pública de obras.
+
+Os testes verificam os status HTTP, as respostas estruturadas de segurança e, quando aplicável, o estado da autenticação.
+
+A classe `WebSecurityAuthorizationTests` também foi revisada para ampliar a validação das respostas de autorização, preservando seus seis testes existentes.
+
+#### Resultados das validações específicas
+
+| Classe | Testes aprovados |
+|--------|------------------|
+| `SecurityErrorResponseIntegrationTests` | 9 |
+| `WebSecurityAuthorizationTests` | 6 |
+| Suíte completa do backend | 504 |
+
+### Validação operacional das respostas de segurança
+
+Além dos testes automatizados, a correção foi validada manualmente através da execução do JAR empacotado e de requisições HTTP reais realizadas com `curl`.
+
+O ambiente utilizou:
+
+- JAR executável do Spring Boot.
+- Tomcat embarcado.
+- PostgreSQL real.
+- Banco isolado `metopa_test`.
+- Diretório temporário de armazenamento.
+- Servidor HTTP vinculado a `127.0.0.1`.
+- Porta `8080`.
+- Logs de segurança habilitados em nível `DEBUG` durante a investigação.
+
+As migrations existentes foram validadas durante a inicialização.
+
+#### Consulta anônima ao usuário autenticado
+
+```bash
+curl -i -sS http://127.0.0.1:8080/api/auth/me
+```
+
+Resultado:
+
+```http
+HTTP/1.1 401 Unauthorized
+Content-Type: application/problem+json
+```
+
+Resposta:
+
+```json
+{
+  "title": "Authentication required",
+  "status": 401,
+  "detail": "Authentication is required to access this resource."
+}
+```
+
+#### Tentativa de login sem CSRF
+
+```bash
+curl -i -sS \
+  -X POST http://127.0.0.1:8080/api/auth/login \
+  -H 'Accept: application/json' \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data 'username=security-probe&password=invalid-password'
+```
+
+Resultado:
+
+```http
+HTTP/1.1 403 Forbidden
+Content-Type: application/problem+json
+```
+
+Resposta:
+
+```json
+{
+  "title": "Access denied",
+  "status": 403,
+  "detail": "Access to this resource is denied."
+}
+```
+
+As credenciais apresentadas são sintéticas e utilizadas exclusivamente para validação.
+
+#### Acesso anônimo direto a `/error`
+
+```bash
+curl -i -sS http://127.0.0.1:8080/error
+```
+
+Resultado:
+
+```http
+HTTP/1.1 401 Unauthorized
+Content-Type: application/problem+json
+```
+
+#### Comparação antes e depois da correção
+
+| Cenário | Antes | Depois |
+|---------|-------|--------|
+| `GET /api/auth/me` sem autenticação | `401` | `401` |
+| `POST /api/auth/login` sem CSRF | `401` incorreto | `403` |
+| `GET /error` sem autenticação | `401` | `401` |
+
+A validação confirmou que a correção preserva a resposta original da proteção CSRF sem tornar `/error` publicamente acessível.
+
+O resultado também confirmou que a aplicação empacotada apresenta o comportamento esperado fora do ambiente de testes automatizados.
+
+### Validação operacional da reconciliação
+
+A reconciliação foi validada operacionalmente através de seis cenários executados via Maven:
+
+- Simulação com inventário vazio.
+- Simulação com candidatos.
+- Exclusão de arquivos órfãos.
+- Repetição da exclusão.
+- Rejeição de modo inválido.
+- Utilização do modo padrão.
+
+A execução direta pelo JAR também foi validada em `dry-run`, utilizando o banco de testes e um diretório temporário com arquivos sintéticos.
+
+O resultado confirmou:
+
+- Um candidato identificado.
+- Nenhum arquivo removido.
+- Encerramento do contexto Spring.
+- Código de saída `0`.
+- Preservação do serviço PostgreSQL.
+
+O modo `delete` foi validado via Maven e por testes de integração, não diretamente pelo JAR.
+
+### Cobertura funcional
+
+A suíte de testes cobre:
 
 - Regras de domínio e validações.
 - Persistência real no PostgreSQL.
 - Endpoints HTTP e integração com Spring MVC.
 - Autenticação, autorização, sessão e CSRF.
+- Respostas estruturadas para falhas de segurança.
+- Preservação dos status HTTP de autenticação e acesso negado.
+- Testes de segurança com servidor HTTP real.
 - Autorização baseada em propriedade e papéis `USER` e `ADMIN`.
 - Armazenamento e leitura de arquivos binários.
 - Operações de upload, exclusão e reordenação.
@@ -575,9 +1067,17 @@ O workflow utiliza:
 - Maven Wrapper.
 - Execução de `./mvnw -B -ntp clean verify`.
 
-O workflow valida os testes automatizados e o empacotamento do backend em um ambiente de integração contínua. O datasource utiliza o banco temporário `metopa_ci`, configurado por variáveis de ambiente, com a integração automática do Docker Compose desabilitada. Essa configuração substitui a URL de testes locais. A aprovação do CI para as alterações de reconciliação ainda depende da validação do Pull Request.
+O workflow valida os testes automatizados e o empacotamento do backend em um ambiente de integração contínua.
+
+O datasource utiliza o banco temporário `metopa_ci`, configurado por variáveis de ambiente, com a integração automática do Docker Compose desabilitada.
+
+Essa configuração substitui a URL de testes locais.
 
 A branch `main` possui proteção por regras do GitHub, exigindo Pull Request e aprovação da verificação automatizada do backend antes da integração das alterações.
+
+As verificações pré-merge e pós-merge do Pull Request #40 foram concluídas com sucesso, consolidando o marco `backend-mvp-v0.1.0`.
+
+A correção das respostas HTTP de segurança possui validação local completa. Sua consolidação na branch principal depende da aprovação das verificações do Pull Request e da validação pós-merge.
 
 Para informações detalhadas, consulte [Testes](docs/TESTING.md).
 
@@ -591,7 +1091,9 @@ As migrations estão localizadas em:
 src/main/resources/db/migration/
 ```
 
-O projeto utiliza migrations versionadas. Arquivos de migrations já executadas não devem ser modificados; alterações posteriores são introduzidas por novas versões.
+O projeto utiliza migrations versionadas.
+
+Arquivos de migrations já executadas não devem ser modificados. Alterações posteriores são introduzidas por novas versões.
 
 ### Evolução do schema
 
@@ -610,7 +1112,11 @@ A implementação da moderação mínima introduziu as migrations V11–V18:
 
 As constraints do PostgreSQL complementam as validações realizadas pelas entidades e serviços da aplicação.
 
-A reconciliação de arquivos órfãos não introduz migrations: utiliza as referências existentes de capas e páginas e locks transacionais disponibilizados pelo PostgreSQL. O schema permanece na versão V18.
+A reconciliação de arquivos órfãos não introduz migrations: utiliza as referências existentes de capas e páginas e locks transacionais disponibilizados pelo PostgreSQL.
+
+A correção das respostas HTTP de segurança também não introduz migrations ou alterações no modelo de persistência.
+
+O schema permanece na versão V18, com 18 migrations versionadas.
 
 As decisões de persistência e integridade estão descritas em [Arquitetura](docs/ARCHITECTURE.md).
 
@@ -633,54 +1139,210 @@ As principais medidas implementadas incluem:
 - Validação de transições administrativas de estado.
 - Registro persistente de auditoria das ações de moderação.
 - Respostas HTTP apropriadas para falhas de autenticação, autorização e regras de negócio.
+- Respostas estruturadas de segurança no formato `application/problem+json`.
+- Preservação dos status `401 Unauthorized` e `403 Forbidden` conforme o contexto da rejeição.
 - Validação de chaves de armazenamento canônicas e rejeição de links simbólicos nos componentes de caminhos gerenciados.
 - Restrição do inventário de reconciliação a arquivos regulares com chaves no formato gerenciado.
 - Reconciliação manual, sem endpoint HTTP, com `dry-run` como padrão e exclusão somente mediante modo explícito `delete`.
 - Coordenação transacional da exclusão de arquivos órfãos com os uploads que utilizam `StorageOperationGuard`.
 
+### Consistência das respostas de segurança
+
+A configuração de segurança HTTP utiliza a classe:
+
+```text
+src/main/java/metopa/identity/web/WebSecurityConfiguration.java
+```
+
+Durante a integração com o frontend, foi identificado que uma rejeição inicial da proteção CSRF poderia ter seu status HTTP alterado durante o processamento interno de erro.
+
+O comportamento anterior observado era:
+
+```text
+POST /api/auth/login without CSRF
+    |
+    v
+CsrfFilter rejects the request
+    |
+    v
+403 Forbidden
+    |
+    v
+Internal error dispatch to /error
+    |
+    v
+Authentication required
+    |
+    v
+401 Unauthorized
+```
+
+A resposta final não representava corretamente a causa original da rejeição.
+
+A correção configura explicitamente um `AccessDeniedHandler` que utiliza o mecanismo existente de escrita de respostas estruturadas.
+
+O comportamento após a correção é:
+
+```text
+POST /api/auth/login without CSRF
+    |
+    v
+CsrfFilter rejects the request
+    |
+    v
+AccessDeniedHandler
+    |
+    v
+403 Forbidden
+application/problem+json
+```
+
+O `AccessDeniedHandler` define diretamente o status HTTP, o tipo de conteúdo e o corpo da resposta, evitando a utilização de `sendError` nesse fluxo e o processamento secundário que alterava o status original.
+
+O `AuthenticationEntryPoint` continua responsável pelas respostas `401 Unauthorized` relacionadas às situações em que a autenticação é obrigatória.
+
+O handler de falha de autenticação continua responsável pelas respostas de credenciais inválidas.
+
+As respostas compartilham o mecanismo existente `writeProblem`, preservando o formato estruturado utilizado pela aplicação.
+
+A correção mantém:
+
+- Proteção CSRF habilitada.
+- Autenticação baseada em sessão HTTP.
+- Configuração existente de login.
+- Configuração existente de logout.
+- Regras de acesso aos endpoints públicos.
+- Regras de autenticação dos endpoints protegidos.
+- Regras administrativas baseadas em `ROLE_ADMIN`.
+- Autorização baseada em propriedade dos recursos.
+- Proteção existente do endpoint `/error`.
+
+Não foi introduzida uma regra global de acesso público ao endpoint `/error` ou aos dispatches de erro.
+
+Também não foram introduzidas novas dependências, migrations ou alterações no modelo de autenticação.
+
+A alteração está restrita ao tratamento das respostas de segurança e às respectivas verificações de regressão.
+
+### Segurança da visibilidade das obras
+
 A restrição de visibilidade não exclui a obra ou seu conteúdo armazenado.
 
 Quando uma obra é restaurada, seu conteúdo publicado pode voltar a ser disponibilizado pelos endpoints públicos, preservando o histórico de moderação.
 
-A execução da reconciliação deve ser restrita a operadores com acesso confiável ao ambiente. Os caminhos de armazenamento são validados, mas o filesystem e seus diretórios ancestrais precisam permanecer sob controle de processos confiáveis; a validação não elimina todos os riscos de alterações concorrentes externas no filesystem. O lock de armazenamento coordena os participantes que utilizam o mesmo banco e respeitam o protocolo de locking. Antes de qualquer exclusão, confirme a correspondência entre banco e storage.
+O acesso administrativo e o gerenciamento pelo proprietário continuam sujeitos às respectivas regras de autorização.
+
+### Segurança do armazenamento e da reconciliação
+
+A execução da reconciliação deve ser restrita a operadores com acesso confiável ao ambiente.
+
+Os caminhos de armazenamento são validados, mas o filesystem e seus diretórios ancestrais precisam permanecer sob controle de processos confiáveis.
+
+A validação não elimina todos os riscos de alterações concorrentes externas no filesystem.
+
+O lock de armazenamento coordena os participantes que utilizam o mesmo banco e respeitam o protocolo de locking.
+
+Antes de qualquer exclusão, confirme a correspondência entre banco e storage.
+
+### Considerações sobre o ambiente de desenvolvimento
+
+A infraestrutura atual é destinada ao desenvolvimento e à validação do MVP.
+
+A conclusão do escopo funcional do backend não representa uma certificação de segurança nem uma configuração definitiva de produção.
+
+Configurações de transporte seguro, cookies, exposição de rede, gerenciamento de segredos, observabilidade, backups e implantação deverão ser avaliadas de acordo com os requisitos de um futuro ambiente de produção.
 
 ## Roadmap do MVP
 
-O desenvolvimento prioriza a conclusão do backend antes da implementação da interface do MVP.
+O desenvolvimento do Metopa ocorre incrementalmente, com evolução independente do backend e do frontend.
 
 ### Backend
 
+- [x] Criação de contas de usuários.
+- [x] Autenticação baseada em sessão HTTP.
+- [x] Autorização e proteção CSRF.
+- [x] Catálogo e gerenciamento de obras.
+- [x] Gerenciamento de capas.
+- [x] Criação e gerenciamento de installments.
+- [x] Upload, reordenação e exclusão de páginas.
+- [x] Publicação e leitura de conteúdo.
+- [x] Biblioteca pessoal.
+- [x] Registro e consulta do progresso de leitura.
 - [x] Paginação da descoberta pública de obras.
 - [x] Busca parcial de obras por título.
 - [x] Combinação dos filtros de título e gênero.
 - [x] Moderação mínima.
 - [x] Restrição e restauração administrativa de obras.
 - [x] Reconciliação de arquivos órfãos após falhas de compensação.
+- [x] Isolamento do ambiente local de testes.
+- [x] Integração contínua e proteção da branch principal.
+- [x] Consolidação do marco `backend-mvp-v0.1.0`.
 
-O escopo funcional planejado para o backend MVP está implementado e validado localmente. A conclusão da integração depende da revisão, do CI e do merge da última etapa.
+O escopo funcional planejado para o backend MVP está implementado, validado e integrado à branch `main`.
+
+### Ajustes decorrentes da integração com o frontend
+
+- [x] Reprodução da inconsistência nas respostas HTTP de segurança.
+- [x] Identificação da alteração indevida de `403 Forbidden` para `401 Unauthorized`.
+- [x] Implementação do tratamento direto de acesso negado.
+- [x] Preservação das regras existentes de autenticação e autorização.
+- [x] Implementação de testes de regressão com servidor HTTP real.
+- [x] Validação completa dos 504 testes automatizados.
+- [x] Validação operacional através do JAR executável.
+- [ ] Consolidação da documentação técnica.
+- [ ] Integração da correção à branch `main`.
+- [ ] Validação pós-merge.
+- [ ] Estabelecimento da nova referência de integração do backend.
+
+Esses ajustes são realizados sem substituir ou alterar o marco histórico `backend-mvp-v0.1.0`.
 
 ### Frontend
 
-- [ ] Definição da arquitetura da interface.
-- [ ] Fluxos de autenticação e navegação.
-- [ ] Interface de publicação e gerenciamento de obras.
-- [ ] Interface de descoberta e leitura.
+- [x] Definição da arquitetura da interface.
+- [x] Criação do repositório independente.
+- [x] Configuração da stack React, TypeScript e Vite.
+- [x] Configuração das ferramentas de desenvolvimento.
+- [x] Configuração dos testes automatizados e do CI.
+- [x] Implementação da estrutura principal da aplicação.
+- [x] Implementação dos design tokens.
+- [x] Implementação dos componentes compartilhados de interface.
+- [x] Implementação da infraestrutura compartilhada de comunicação HTTP.
+- [ ] Implementação da autenticação baseada em sessão.
+- [ ] Integração do gerenciamento de tokens CSRF.
+- [ ] Implementação dos fluxos de navegação autenticada.
+- [ ] Interface de descoberta de obras.
+- [ ] Interface de detalhes e leitura.
 - [ ] Biblioteca pessoal e acompanhamento de leitura.
-- [ ] Integração com a API do backend.
+- [ ] Interface de publicação e gerenciamento de obras.
+- [ ] Interface de moderação administrativa.
+- [ ] Validação integrada dos fluxos do MVP.
+
+A branch `feature/http-client` do frontend foi integrada através do Pull Request #9 em 12 de dezembro de 2026, com 146 testes automatizados aprovados e sucesso nas verificações pré-merge e pós-merge.
+
+O merge correspondente está identificado pelo commit `28a8fba` no repositório do frontend.
+
+A próxima etapa planejada é `feature/session-authentication`, após a consolidação da correção das respostas de segurança no backend.
+
+O planejamento detalhado do frontend está disponível em seu [repositório independente](https://github.com/WardAndre/metopa-frontend).
 
 As etapas futuras serão desenvolvidas incrementalmente, priorizando consistência, testes automatizados e a manutenção dos limites entre módulos.
 
 ## Documentação
 
-A documentação técnica detalhada é organizada nos seguintes arquivos:
+A documentação técnica detalhada do backend é organizada nos seguintes arquivos:
 
 | Documento | Conteúdo |
 |-----------|----------|
-| [API](docs/API.md) | Endpoints, payloads, autenticação, filtros, paginação, respostas HTTP e regras de acesso |
+| [API](docs/API.md) | Endpoints, payloads, autenticação, filtros, paginação, respostas HTTP, tratamento de erros e regras de acesso |
 | [Arquitetura](docs/ARCHITECTURE.md) | Módulos, decisões arquiteturais, persistência, segurança, armazenamento, transações, consistência e reconciliação |
-| [Testes](docs/TESTING.md) | Estratégia de testes, cobertura funcional, integração, rollback, concorrência, moderação, reconciliação, ambiente isolado e CI |
+| [Testes](docs/TESTING.md) | Estratégia de testes, cobertura funcional, integração, rollback, concorrência, moderação, reconciliação, testes HTTP reais, ambiente isolado e CI |
 
-O README apresenta a visão geral do projeto. Os documentos técnicos detalham os contratos, as decisões arquiteturais e os cenários de validação.
+O README apresenta a visão geral do projeto.
+
+Os documentos técnicos detalham os contratos, as decisões arquiteturais e os cenários de validação.
+
+As alterações que modificam comportamentos observáveis da API devem ser acompanhadas pela atualização da documentação correspondente.
+
+A documentação específica do frontend permanece em seu próprio repositório.
 
 ## Desenvolvimento
 
@@ -702,8 +1364,51 @@ pull request
 CI
   ↓
 merge
+  ↓
+post-merge CI
 ```
 
 As alterações são integradas à `main` por meio de Pull Requests, após a validação dos checks obrigatórios no GitHub Actions.
 
-O desenvolvimento prioriza incrementos pequenos, testes automatizados, clareza das responsabilidades e preservação dos limites entre módulos.
+Após a integração, a branch principal é validada novamente pelo workflow de CI.
+
+O desenvolvimento prioriza:
+
+- Incrementos pequenos e coerentes.
+- Commits e pushes regulares.
+- Testes automatizados.
+- Testes de regressão para correções.
+- Validação operacional quando aplicável.
+- Clareza das responsabilidades.
+- Preservação dos limites entre módulos.
+- Atualização da documentação técnica.
+- Integração protegida à branch principal.
+- Preservação dos marcos históricos do projeto.
+
+### Marcos e referências de integração
+
+Os marcos relevantes do backend são registrados através de tags Git anotadas.
+
+O primeiro marco consolidado é:
+
+| Tag | Commit | Descrição |
+|-----|--------|-----------|
+| `backend-mvp-v0.1.0` | `4bfc47e` | Conclusão do escopo funcional do backend MVP |
+
+A tag `backend-mvp-v0.1.0` foi criada em 29 de novembro de 2026, após a integração e validação do Pull Request #40.
+
+Ela representa o backend com:
+
+- Oito módulos funcionais.
+- Dezoito migrations versionadas.
+- 495 testes automatizados aprovados.
+- Reconciliação de arquivos órfãos.
+- Ambiente local de testes isolado.
+- Integração contínua operacional.
+- Branch principal protegida.
+
+As correções posteriores devem preservar essa referência histórica.
+
+Novos marcos de integração serão estabelecidos após a conclusão das respectivas alterações, aprovação do CI, integração à branch `main` e validação pós-merge.
+
+O versionamento do backend e do frontend permanece independente.
