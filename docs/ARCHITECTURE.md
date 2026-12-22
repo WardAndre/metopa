@@ -22,6 +22,7 @@ A infraestrutura do MVP é executada localmente, sem dependência obrigatória d
 | Modularidade | Spring Modulith 2.1.1 | Organização e verificação das fronteiras entre módulos |
 | HTTP | Spring Web MVC | Exposição dos endpoints |
 | Segurança | Spring Security | Sessões, autenticação, autorização, CSRF e respostas de segurança |
+| Codificação de senhas | Spring Security Crypto 7.1.1 / Bouncy Castle 1.87 (`bcprov-jdk18on`) | Argon2id para novas senhas e verificação dos hashes BCrypt legados |
 | Validação | Bean Validation | Validação dos contratos de entrada |
 | Persistência | Spring Data JPA / Hibernate | Mapeamento e acesso aos dados relacionais |
 | Banco de dados | PostgreSQL 18.6 | Persistência, integridade e consultas públicas |
@@ -47,9 +48,11 @@ O marco possui 495 testes automatizados aprovados.
 
 A evolução posterior do backend inclui ajustes identificados durante a implementação e integração real do frontend.
 
-A correção das respostas HTTP de segurança, desenvolvida na branch `fix/security-error-responses`, possui validação local completa com 504 testes aprovados.
+A correção das respostas HTTP de segurança foi integrada à `main` em 15 de dezembro de 2026 pelo Pull Request #41, merge commit `2c9134e`, com 504 testes aprovados e sucesso no CI pré-merge e pós-merge. Ela está registrada na tag `backend-mvp-v0.1.1`.
 
-Essa correção não altera a estrutura modular, o modelo de persistência ou os mecanismos existentes de autenticação e autorização.
+Durante a revisão do contrato de cadastro no frontend, a branch `fix/password-encoding` foi criada para corrigir a incompatibilidade entre a política de senhas e o limite de 72 bytes do BCrypt. A correção adota Argon2id como algoritmo padrão de novas credenciais, preserva a verificação de hashes BCrypt legados e foi validada localmente em 21 de dezembro de 2026 com 522 testes aprovados, execução do JAR, requisições reais, verificação da persistência e medições de latência.
+
+As duas correções preservam a estrutura modular, o modelo de persistência e os mecanismos existentes de autenticação por sessão e autorização. A publicação da nova referência `backend-mvp-v0.1.2` depende da conclusão do Pull Request, dos checks obrigatórios e da validação pós-merge.
 
 ### Organização dos repositórios
 
@@ -181,7 +184,8 @@ Principais funcionalidades:
 - validação dos dados;
 - unicidade de username e e-mail;
 - identificação de usuários por UUID;
-- armazenamento de senhas utilizando hash bcrypt;
+- codificação de novas senhas utilizando Argon2id e verificação de hashes BCrypt legados;
+- preservação da política de comprimento e da representação original das senhas;
 - autenticação baseada em sessão HTTP;
 - login e logout;
 - consulta do usuário autenticado;
@@ -225,9 +229,11 @@ identity
     └── WebSecurityConfiguration
 ```
 
-`SecurityConfiguration` disponibiliza os componentes necessários à autenticação, incluindo `PasswordEncoder` e `AuthenticationProvider`.
+`SecurityConfiguration` disponibiliza os componentes necessários à autenticação, incluindo `PasswordEncoder` e `AuthenticationProvider`. O encoder é configurado como `DelegatingPasswordEncoder`, com identificador padrão `argon2` e suporte ao identificador legado `bcrypt`.
 
-`IdentityUserDetailsService` fornece ao Spring Security as informações necessárias sobre a conta autenticada.
+`CreateUserCommand` declara a política de validação do cadastro e normaliza os campos de identificação, preservando a senha original. `IdentityService` depende da interface `PasswordEncoder`, não de um algoritmo concreto, e persiste somente o hash através de `UserAccount` e seu repositório.
+
+`IdentityUserDetailsService` fornece ao Spring Security as informações necessárias sobre a conta autenticada, incluindo o hash persistido para verificação pelo encoder correspondente. A escolha do algoritmo não pertence aos módulos consumidores de identidade nem ao frontend.
 
 `WebSecurityConfiguration` configura a cadeia de filtros HTTP, as regras de acesso e os handlers das respostas de segurança.
 
@@ -1468,6 +1474,14 @@ A alteração pertence à configuração HTTP do Spring Security.
 
 Não foram introduzidas novas migrations.
 
+### Correção da codificação de senhas
+
+A migration V2, `V2__add_password_to_user_account.sql`, define a coluna `user_account.password_hash` como `VARCHAR(255) NOT NULL`. O mapeamento de `UserAccount` mantém o mesmo limite.
+
+A validação operacional no PostgreSQL confirmou que os hashes Argon2id da configuração adotada possuem 105 caracteres, incluindo o prefixo `{argon2}`. Os hashes BCrypt existentes possuem 68 caracteres com o prefixo `{bcrypt}`.
+
+Ambos cabem na coluna atual. A correção não exige migration, conversão dos hashes existentes ou alteração das constraints e das entidades de persistência.
+
 O schema permanece na versão V18.
 
 ### Política de evolução do schema
@@ -2555,13 +2569,130 @@ A segurança HTTP é coordenada pelo módulo `identity`, enquanto as regras espe
 
 ### 11.1. Senhas
 
-As senhas são processadas utilizando `PasswordEncoder` e armazenadas como hash bcrypt.
+A codificação e a verificação de senhas pertencem ao módulo `identity`. Os serviços utilizam a interface `PasswordEncoder` do Spring Security e senhas não são persistidas em texto puro.
 
-Senhas não são persistidas em texto puro.
+#### Contexto e diagnóstico
 
-A autenticação utiliza `AuthenticationProvider`, configurado com `DaoAuthenticationProvider`, o serviço de informações do usuário e o mecanismo de validação das senhas.
+O contrato de cadastro em `CreateUserCommand` combina `@NotBlank` e `@Size(min = 12, max = 128)`. O comprimento segue a semântica de `String.length()` em Java, isto é, unidades de código UTF-16 e não bytes UTF-8.
+
+A configuração anterior utilizava `PasswordEncoderFactories.createDelegatingPasswordEncoder()`, que selecionava BCrypt para novas senhas. O limite de 72 bytes do encoder impedia o cadastro de parte das entradas aceitas pela validação de domínio. O problema foi reproduzido com as dependências resolvidas pelo Maven e por testes de integração do endpoint de cadastro.
+
+Por exemplo, 72 caracteres ASCII ou 36 ocorrências de é representavam 72 bytes e eram aceitos pelo encoder anterior, enquanto 73 caracteres ASCII ou 37 ocorrências de é ultrapassavam o limite e eram rejeitados. Uma senha com 128 ocorrências de é está dentro do contrato de comprimento e possui 256 bytes em UTF-8.
+
+A alteração da resposta HTTP durante o processamento interno do erro não era a causa primária do defeito. A correção está na configuração do encoder, sem alterar o tratamento HTTP de segurança já consolidado.
+
+#### Decisão arquitetural
+
+Adotar Argon2id como padrão de codificação de novas senhas e manter a verificação dos hashes BCrypt existentes através de `DelegatingPasswordEncoder`.
+
+A configuração está localizada em:
+
+```text
+src/main/java/metopa/identity/internal/SecurityConfiguration.java
+```
+
+A implementação utiliza um `DelegatingPasswordEncoder` com o identificador padrão `argon2` e um mapa de encoders:
+
+| Identificador | Implementação | Responsabilidade |
+|---------------|---------------|------------------|
+| `argon2` | `Argon2PasswordEncoder` | Codificação de novas senhas e verificação dos hashes Argon2id |
+| `bcrypt` | `BCryptPasswordEncoder` | Verificação das credenciais BCrypt existentes |
+
+A configuração de Argon2id utiliza os seguintes valores:
+
+| Parâmetro | Valor |
+|-----------|-------|
+| Salt | 16 bytes |
+| Hash | 32 bytes |
+| Paralelismo | 1 |
+| Memória | 19 MiB (19456 KiB) |
+| Iterações | 2 |
+
+A implementação de Argon2 do Spring Security Crypto utiliza Bouncy Castle. A dependência explicitamente declarada no `pom.xml` é `org.bouncycastle:bcprov-jdk18on:1.87`; a versão não estava gerenciada pelo effective POM do projeto.
+
+O prefixo dos hashes novos é:
+
+```text
+{argon2}$argon2id$v=19$m=19456,t=2,p=1$
+```
+
+Os hashes legados mantêm o prefixo `{bcrypt}`. O prefixo identifica o encoder utilizado para verificar uma credencial persistida e não é exposto ao cliente. Os salts são gerados de forma independente para cada codificação.
+
+#### Fluxo de cadastro
+
+```text
+POST /api/users
+    |
+    v
+Proteção CSRF / validação do contrato
+    |
+    v
+IdentityService
+    |
+    v
+PasswordEncoder.encode(senha original)
+    |
+    v
+DelegatingPasswordEncoder -> Argon2PasswordEncoder
+    |
+    v
+UserAccount / UserAccountRepository
+    |
+    v
+PostgreSQL (password_hash)
+```
+
+A senha é preservada sem trim, normalização Unicode ou truncamento na aplicação. A normalização de username, e-mail e display name permanece independente da política de senha.
+
+A resposta de sucesso do cadastro continua sendo `201 Created`, contendo o UUID da conta. Entradas inválidas continuam sujeitas à validação existente. O cliente não precisa conhecer o encoder, seu custo ou o hash persistido.
+
+#### Fluxo de verificação
+
+```text
+POST /api/auth/login
+    |
+    v
+Proteção CSRF
+    |
+    v
+DaoAuthenticationProvider
+    |
+    +--> IdentityUserDetailsService -> hash persistido
+    |
+    v
+DelegatingPasswordEncoder.matches(senha original, hash)
+    |
+    +--> {argon2} -> Argon2PasswordEncoder
+    |
+    +--> {bcrypt} -> BCryptPasswordEncoder
+    |
+    v
+Resultado da autenticação / contexto de sessão
+```
+
+`AuthenticationProvider` continua configurado com `DaoAuthenticationProvider`, o serviço de informações do usuário e o mecanismo de validação das senhas. A mudança de codificação não altera o modelo de autenticação por sessão, a proteção CSRF ou a autorização.
 
 As mensagens de falha de autenticação não revelam se determinado username está cadastrado.
+
+#### Compatibilidade e persistência
+
+O comprimento dos hashes Argon2id gerados com os parâmetros atuais é de 105 caracteres, incluindo o prefixo. O hash BCrypt legado utilizado na validação operacional possui 68 caracteres. A coluna `VARCHAR(255) NOT NULL` comporta ambos.
+
+Não há migração em massa, atualização automática dos hashes após autenticação ou redefinição obrigatória das senhas existentes nesta entrega. A autenticação de uma conta legada foi validada e seu hash permaneceu exatamente igual. Uma eventual política de atualização gradual das credenciais deverá ser avaliada separadamente.
+
+#### Alternativas não adotadas
+
+- Reduzir o limite declarado da senha ou limitar o cadastro a 72 bytes UTF-8: alteraria o contrato de entrada.
+- Truncar ou transformar a senha para acomodar o BCrypt: modificaria a entrada fornecida pelo usuário e poderia impedir a distinção de senhas diferentes.
+- Exigir redefinição das senhas ou migrar credenciais de forma destrutiva: comprometeria a compatibilidade legada.
+
+A decisão preserva o contrato existente e encapsula a mudança no componente responsável pela codificação.
+
+#### Limites operacionais
+
+Os parâmetros foram validados em desenvolvimento, com execução sequencial e PostgreSQL real. As médias observadas para login foram de 54,60 ms (Argon2id ASCII), 54,12 ms (Argon2id multibyte) e 91,36 ms (BCrypt legado), considerando 20 autenticações medidas por cenário após o aquecimento.
+
+Esses números representam a latência HTTP de autenticação e não isolam o custo dos algoritmos. A comparação não mede a resistência criptográfica nem a capacidade sob carga concorrente. A configuração de memória e custo deverá ser reavaliada considerando os recursos e os requisitos de segurança de um futuro ambiente de produção.
 
 ### 11.2. Proteção CSRF
 
@@ -3150,7 +3281,9 @@ Quando o logout é rejeitado pela proteção CSRF, a operação não deve produz
 
 | Responsabilidade | Backend | Frontend |
 |------------------|---------|----------|
-| Validar credenciais | Sim | Não |
+| Validar credenciais e aplicar a política de senha | Sim | Não |
+| Codificar, persistir e verificar hashes de senhas | Sim | Não |
+| Preservar a senha original e enviar dados de cadastro e login | Recebe | Sim |
 | Gerenciar contexto autenticado no servidor | Sim | Não |
 | Validar autoridade de acesso | Sim | Não |
 | Validar propriedade de recursos | Sim | Não |
@@ -3204,13 +3337,15 @@ Uma futura implantação deverá considerar requisitos adicionais relacionados a
 - políticas operacionais de moderação;
 - configuração adequada de origens e integração entre aplicações;
 - backups e recuperação;
-- atualização de dependências.
+- atualização de dependências;
+- dimensionamento da codificação de senhas e avaliação de consumo de memória sob concorrência;
+- avaliação de uma política futura de atualização gradual das credenciais BCrypt legadas.
 
 Esses pontos não devem ser interpretados como funcionalidades adicionais já implementadas.
 
 ## 12. Testes de arquitetura e integração
 
-A validação completa local de **14/12/2026**, na branch `fix/security-error-responses`, executou **504 testes com sucesso**, sem falhas, erros ou testes ignorados.
+A validação completa local de **21/12/2026**, na branch `fix/password-encoding`, executou **522 testes com sucesso**, sem falhas, erros ou testes ignorados.
 
 Comando:
 
@@ -3223,7 +3358,7 @@ O script recria o banco dedicado de testes e executa `./mvnw clean verify`.
 Resultado:
 
 ```text
-Tests run: 504
+Tests run: 522
 Failures: 0
 Errors: 0
 Skipped: 0
@@ -3231,7 +3366,7 @@ Skipped: 0
 BUILD SUCCESS
 ```
 
-A execução também concluiu o empacotamento do backend como JAR executável do Spring Boot.
+A execução também concluiu o empacotamento do backend como JAR executável do Spring Boot, com duração total de aproximadamente 2 min 43 s.
 
 ### Histórico das validações
 
@@ -3240,6 +3375,7 @@ A execução também concluiu o empacotamento do backend como JAR executável do
 | 21/11/2026 | Backend com moderação mínima | 441 |
 | 28/11/2026 | Conclusão do backend MVP com reconciliação | 495 |
 | 14/12/2026 | Correção das respostas HTTP de segurança | 504 |
+| 21/12/2026 | Correção da codificação de senhas com Argon2id | 522 |
 
 A reconciliação introduziu 54 testes adicionais em relação à validação de 21 de novembro de 2026.
 
@@ -3249,9 +3385,9 @@ Os checks pré-merge e pós-merge do Pull Request #40 foram concluídos com suce
 
 A tag `backend-mvp-v0.1.0` permanece associada ao marco de 495 testes aprovados.
 
-A validação da correção de segurança com 504 testes corresponde às alterações da branch `fix/security-error-responses`.
+A correção das respostas HTTP de segurança foi integrada pelo PR #41, com validação pré-merge e pós-merge concluída e a tag `backend-mvp-v0.1.1` associada aos 504 testes.
 
-Sua integração definitiva à branch principal depende da conclusão do Pull Request e das verificações obrigatórias do CI.
+A correção da codificação de senhas introduziu 18 novos testes: dez da configuração do encoder e oito de integração de cadastro e autenticação. A validação local de 522 testes da branch `fix/password-encoding` está concluída, assim como a verificação operacional do JAR. Sua integração definitiva e a tag `backend-mvp-v0.1.2` dependem da conclusão do Pull Request e dos checks pré-merge e pós-merge.
 
 ### Cobertura arquitetural
 
@@ -3261,6 +3397,9 @@ A suíte valida:
 - regras de domínio;
 - persistência real no PostgreSQL;
 - autenticação;
+- codificação Argon2id e verificação de credenciais BCrypt legadas;
+- compatibilidade da política de comprimento com senhas ASCII e multibyte;
+- preservação da entrada original e da persistência dos hashes legados;
 - autorização por propriedade;
 - autorização por papéis;
 - proteção CSRF;
@@ -3574,6 +3713,25 @@ A validação confirmou que o comportamento corrigido também está presente na 
 
 A realização dessa validação não modifica o contrato de execução do CLI de reconciliação.
 
+### Testes da codificação de senhas
+
+A correção é validada em duas camadas complementares:
+
+| Classe | Testes | Responsabilidade |
+|--------|-------:|------------------|
+| `SecurityConfigurationTests` | 10 | Algoritmo padrão, compatibilidade BCrypt, parâmetros, salts independentes, verificação de senhas e comprimento dos hashes |
+| `UserRegistrationIntegrationTests` | 8 | Cadastro e autenticação por HTTP real, política de senha, preservação da entrada, persistência e compatibilidade legada |
+
+Os testes de regressão verificam a aceitação de senhas ASCII e multibyte de 128 caracteres, a distinção de senhas após os primeiros 72 bytes e a rejeição de credenciais incorretas. Os testes de cadastro verificam os limites de 12 e 128 caracteres, respostas de erro para 11 e 129, ausência de credenciais na resposta, autenticação das contas e preservação de espaços e da representação Unicode.
+
+A integração utiliza PostgreSQL real e servidor HTTP para validar a execução da configuração completa, e inclui uma conta BCrypt legada cujo hash permanece inalterado depois do login.
+
+Os testes existentes de autenticação (5), autorização HTTP (6) e respostas HTTP de segurança (9) também foram executados com sucesso.
+
+A validação operacional utilizou o JAR executável, banco `metopa_test`, armazenamento temporário e requisições contra `127.0.0.1:8080`. Foram confirmados cadastro com 128 bytes ASCII e 256 bytes UTF-8, persistência Argon2id com 105 caracteres, autenticação correta, falhas com HTTP 401, proteção CSRF com HTTP 403 e compatibilidade BCrypt. As contas sintéticas e o diretório temporário foram removidos após a validação.
+
+Além dos testes funcionais, foram executadas três rodadas de aquecimento e vinte rodadas de medição por cenário, com sessões independentes e requisições sequenciais. As 60 autenticações medidas foram bem-sucedidas. Consulte [TESTING.md](TESTING.md) para a metodologia e os resultados completos.
+
 ### Isolamento do ambiente de testes
 
 O ambiente local separa o banco de desenvolvimento `metopa` do banco de testes `metopa_test`, utilizando o mesmo serviço PostgreSQL.
@@ -3744,9 +3902,9 @@ O merge está identificado pelo commit `28a8fba`, com 146 testes automatizados a
 
 A integração real identificou a necessidade de corrigir a representação das falhas CSRF no backend.
 
-A branch `fix/security-error-responses` implementa essa correção sem introduzir uma mudança na arquitetura de autenticação.
+A branch `fix/security-error-responses` implementou essa correção sem introduzir uma mudança na arquitetura de autenticação. Sua integração foi concluída em 15 de dezembro de 2026 pelo PR #41, merge commit `2c9134e`.
 
-Estado da correção:
+Estado da correção das respostas HTTP (tag `backend-mvp-v0.1.1`):
 
 - [x] Reprodução da inconsistência.
 - [x] Identificação do processamento secundário de erro.
@@ -3755,14 +3913,29 @@ Estado da correção:
 - [x] Testes de regressão com servidor HTTP real.
 - [x] Validação completa local dos 504 testes.
 - [x] Validação operacional através do JAR.
+- [x] Consolidação da documentação.
+- [x] Integração à branch `main`.
+- [x] Validação pré-merge e pós-merge.
+- [x] Publicação da tag `backend-mvp-v0.1.1`.
+
+A branch `feature/session-authentication` do frontend foi integrada pelo PR #10, merge commit `492103f`, com 267 testes aprovados. A implementação de cadastro na branch `feature/user-registration` está pausada na verificação de contrato devido à incompatibilidade de codificação de senhas identificada no backend.
+
+Estado da correção de codificação de senhas (nova referência `backend-mvp-v0.1.2` planejada):
+
+- [x] Diagnóstico da incompatibilidade BCrypt.
+- [x] Testes de regressão do encoder e do cadastro.
+- [x] Introdução da dependência Bouncy Castle.
+- [x] Configuração Argon2id com verificação legada BCrypt.
+- [x] Preservação da política de senha, da segurança HTTP e do schema.
+- [x] Validação de cadastro, autenticação e persistência.
+- [x] Validação completa local de 522 testes.
+- [x] Validação operacional do JAR, desempenho local e limpeza de recursos temporários.
 - [ ] Consolidação da documentação.
-- [ ] Integração à branch `main`.
+- [ ] Integração protegida pelo Pull Request e CI.
 - [ ] Validação pós-merge.
-- [ ] Estabelecimento da nova referência de integração.
+- [ ] Publicação da tag `backend-mvp-v0.1.2`.
 
-A próxima etapa planejada no frontend é `feature/session-authentication`.
-
-Essa etapa utilizará os contratos de sessão, CSRF e respostas de segurança consolidados pelo backend.
+Os marcos `backend-mvp-v0.1.0` e `backend-mvp-v0.1.1` permanecem preservados. O frontend utilizará a nova referência após sua publicação para retomar a implementação do cadastro.
 
 O desenvolvimento do frontend não elimina a necessidade de evolução incremental do backend.
 
@@ -3783,7 +3956,8 @@ Outras necessidades poderão ser avaliadas posteriormente:
 - evolução dos recursos de moderação;
 - implementação e integração dos demais fluxos do frontend MVP;
 - evolução da infraestrutura de deployment;
-- avaliação de requisitos adicionais de segurança para produção.
+- avaliação de requisitos adicionais de segurança para produção;
+- avaliação de atualização gradual de hashes legados e de dimensionamento do encoder em produção.
 
 Essas possibilidades não constituem funcionalidades já implementadas.
 
