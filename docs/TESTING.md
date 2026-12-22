@@ -4,14 +4,14 @@ Documentação da estratégia de testes automatizados do backend do Metopa.
 
 Os testes são utilizados para validar regras de domínio, persistência, autenticação, autorização, proteção CSRF, contratos HTTP, modularidade, descoberta pública, moderação administrativa, armazenamento binário, consistência transacional, concorrência e reconciliação de arquivos órfãos.
 
-O projeto utiliza Java 25, Spring Boot 4.1.1, Spring Modulith 2.1.1, JUnit, Mockito, Spring Test e PostgreSQL 18.6.
+O projeto utiliza Java 25, Spring Boot 4.1.1, Spring Modulith 2.1.1, Spring Security Crypto 7.1.1, Bouncy Castle 1.87, JUnit, Mockito, Spring Test e PostgreSQL 18.6.
 
 ## 1. Estado atual
 
 A última execução local completa da suíte apresentou:
 
 ```text
-Tests run: 504
+Tests run: 522
 Failures: 0
 Errors: 0
 Skipped: 0
@@ -19,10 +19,10 @@ Skipped: 0
 BUILD SUCCESS
 ```
 
-A execução foi realizada em **14 de dezembro de 2026**, durante o desenvolvimento da branch:
+A execução foi realizada em **21 de dezembro de 2026**, durante o desenvolvimento da branch:
 
 ```text
-fix/security-error-responses
+fix/password-encoding
 ```
 
 Comando utilizado:
@@ -33,7 +33,7 @@ Comando utilizado:
 
 O script recriou o banco `metopa_test` e executou `./mvnw clean verify`.
 
-O tempo total registrado foi de aproximadamente 2 minutos e 14 segundos.
+O tempo total registrado foi de aproximadamente 2 minutos e 43 segundos.
 
 O Maven também concluiu a geração e o reempacotamento do artefato executável:
 
@@ -41,11 +41,11 @@ O Maven também concluiu a geração e o reempacotamento do artefato executável
 target/metopa-0.0.1-SNAPSHOT.jar
 ```
 
-A correção acrescentou nove testes de integração com servidor HTTP real e atualizou os testes existentes de autorização.
+A correção da codificação de senhas acrescentou 18 testes à baseline de 504: dez testes unitários de configuração do encoder e oito testes de integração de cadastro e autenticação com servidor HTTP real.
 
-Além da suíte automatizada, o JAR foi executado diretamente para validar o comportamento das respostas de segurança através de requisições HTTP reais.
+Além da suíte automatizada, o JAR foi executado diretamente para validar cadastro com senhas longas ASCII e multibyte, autenticação, compatibilidade BCrypt, preservação das respostas de segurança e persistência dos hashes. Foram realizadas 60 autenticações medidas, além de nove de aquecimento, para avaliar a latência HTTP local.
 
-A validação local da correção está concluída. A integração definitiva à branch `main` depende da aprovação dos checks obrigatórios e da conclusão do processo de Pull Request.
+A validação local e operacional da correção está concluída. A integração definitiva à branch `main`, a CI pós-merge e a publicação da tag `backend-mvp-v0.1.2` ainda dependem do processo de Pull Request e das verificações obrigatórias.
 
 ### Referência histórica do backend MVP
 
@@ -65,7 +65,18 @@ A tag permanece como referência histórica imutável da conclusão do backend M
 
 A correção posterior das respostas de segurança não altera essa tag.
 
-Uma nova referência de integração será estabelecida após a conclusão da correção, sua integração à `main` e a aprovação da CI correspondente.
+A segunda referência foi consolidada em 15 de dezembro de 2026:
+
+| Informação | Valor |
+|------------|-------|
+| Tag | `backend-mvp-v0.1.1` |
+| Commit de referência | `2c9134e` |
+| Pull Request | #41 |
+| Testes aprovados | 504 |
+| CI pré-merge | Aprovado |
+| CI pós-merge | Aprovado |
+
+As duas referências permanecem preservadas. A correção de codificação de senhas possui 522 testes aprovados localmente, mas a tag `backend-mvp-v0.1.2` somente será publicada após a integração protegida e a validação pós-merge.
 
 ### Histórico de validações
 
@@ -77,6 +88,7 @@ Uma nova referência de integração será estabelecida após a conclusão da co
 | 21/11/2026 | 441 | Moderação mínima, visibilidade, autorização administrativa e auditoria |
 | 28/11/2026 | 495 | Reconciliação de arquivos órfãos, segurança do filesystem, advisory locks e ambiente isolado de testes |
 | 14/12/2026 | 504 | Correção das respostas HTTP de segurança e testes com servidor HTTP real |
+| 21/12/2026 | 522 | Argon2id, política de senhas, cadastro, autenticação e compatibilidade BCrypt |
 
 O histórico representa as validações completas registradas durante o desenvolvimento.
 
@@ -87,6 +99,8 @@ A evolução de 441 para 495 testes acrescentou 54 testes, além de ajustes nos 
 A evolução de 495 para 504 testes acrescentou nove testes de integração relacionados às respostas de segurança.
 
 Os seis testes existentes de `WebSecurityAuthorizationTests` também foram revisados, sem aumentar a quantidade de testes dessa classe.
+
+A evolução de 504 para 522 testes acrescentou dez testes de configuração de codificação de senhas e oito testes de integração do cadastro e autenticação.
 
 A quantidade de testes não representa, isoladamente, uma medida de qualidade ou cobertura percentual.
 
@@ -179,6 +193,19 @@ A correção das respostas de segurança ampliou a cobertura para:
 - comportamento real da cadeia de filtros do Spring Security;
 - validação através de servidor HTTP embarcado.
 
+A correção da codificação de senhas ampliou a cobertura para:
+
+- seleção de Argon2id como padrão de novas senhas;
+- parâmetros da configuração, tamanhos do salt e do hash e salts independentes;
+- codificação e verificação de senhas ASCII e multibyte de até 128 caracteres;
+- distinção de senhas que divergem após os primeiros 72 bytes;
+- rejeição de senhas incorretas;
+- respeito aos limites de comprimento do contrato de cadastro;
+- preservação de espaços e da representação Unicode da senha;
+- persistência de hashes Argon2id compatíveis com `VARCHAR(255)`;
+- autenticação de novas contas com sessões reais;
+- autenticação BCrypt legada sem alteração do hash armazenado.
+
 A suíte também mantém a cobertura de consistência transacional das capas, incluindo compensação após rollback, limpeza após commit e operações concorrentes.
 
 A migration V10 introduziu foreign keys entre `work` e as tabelas `installment`, `library_entry` e `reading_progress`.
@@ -192,7 +219,7 @@ Como consequência, quatro classes de testes de repositório foram ajustadas par
 
 As migrations V11–V18 acrescentaram a persistência e as restrições relacionadas à moderação, aos papéis de acesso e à visibilidade das obras.
 
-A reconciliação de arquivos órfãos e a correção das respostas de segurança não exigiram novas migrations.
+A reconciliação de arquivos órfãos, a correção das respostas de segurança e a correção da codificação de senhas não exigiram novas migrations.
 
 **O objetivo principal da estratégia de testes é verificar comportamentos relevantes, regras de negócio, contratos e possíveis regressões, e não simplesmente aumentar a quantidade de testes.**
 
@@ -756,7 +783,7 @@ Executar `verify` não significa automaticamente que exista uma suíte separada 
 Última validação local:
 
 ```text
-Tests run: 504, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 522, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
@@ -828,6 +855,18 @@ Integração:
 
 #### Identity
 
+Configuração de codificação de senhas (teste unitário, sem banco):
+
+```bash
+./mvnw -Dtest=SecurityConfigurationTests test
+```
+
+Cadastro e autenticação com servidor HTTP real e PostgreSQL:
+
+```bash
+./scripts/test-backend.sh UserRegistrationIntegrationTests
+```
+
 Papéis e contas:
 
 ```bash
@@ -865,7 +904,20 @@ Validação registrada durante a correção:
 | `WebSecurityAuthorizationTests` | 6 |
 | `SecurityErrorResponseIntegrationTests` | 9 |
 
-Esses testes fazem parte da suíte completa de 504 testes.
+Esses quinze testes integraram a validação da correção das respostas de segurança (504 testes) e permanecem na suíte atual de 522 testes.
+
+A validação direcionada da correção de codificação de senhas confirmou:
+
+| Classe | Testes aprovados |
+|--------|------------------:|
+| `SecurityConfigurationTests` | 10 |
+| `UserRegistrationIntegrationTests` | 8 |
+| `AuthenticationIntegrationTests` | 5 |
+| `WebSecurityAuthorizationTests` | 6 |
+| `SecurityErrorResponseIntegrationTests` | 9 |
+| Total direcionado | 38 |
+
+Somente os 18 testes das duas primeiras classes são novos; os demais já pertenciam à baseline de 504 testes.
 
 #### Moderation
 
@@ -1137,9 +1189,9 @@ As execuções posteriores aos respectivos merges também foram aprovadas.
 
 A referência histórica `backend-mvp-v0.1.0` foi estabelecida após a conclusão desse processo.
 
-A correção das respostas de segurança mantém o workflow existente.
+A correção das respostas de segurança manteve o workflow existente e foi integrada pelo Pull Request #41, com CI pré-merge e pós-merge aprovadas, consolidando `backend-mvp-v0.1.1`.
 
-Os resultados da CI dessa correção devem ser confirmados durante sua integração.
+A correção de codificação de senhas também mantém o workflow existente. Seus checks pré-merge e pós-merge deverão ser confirmados durante a integração protegida.
 
 O sucesso local não substitui a validação na CI.
 
@@ -1385,6 +1437,127 @@ Ao concluir a validação:
 4. mantenha o PostgreSQL disponível, caso novas validações sejam necessárias.
 
 Não execute o script de recriação do banco enquanto o JAR estiver utilizando `metopa_test`.
+
+### 4.9. Validação operacional da codificação de senhas
+
+Em 21/12/2026, após a aprovação dos 522 testes, o JAR executável foi iniciado com Java 25, Tomcat embarcado e PostgreSQL real. Foram utilizados o banco dedicado `metopa_test`, um diretório temporário de storage criado com `mktemp -d` e o endereço `127.0.0.1:8080`, conforme o procedimento de inicialização da seção 4.8.
+
+A validação foi realizada sem o frontend e sem alterar o banco de desenvolvimento. Não se deve executar o script de recriação do banco enquanto o JAR estiver utilizando `metopa_test`.
+
+#### Validação inicial da segurança
+
+| Requisição | Resultado observado |
+|------------|-------------------|
+| `GET /api/auth/me` sem autenticação | `401 Unauthorized` |
+| `GET /api/auth/csrf` | `200 OK` |
+| `POST /api/auth/login` sem token CSRF | `403 Forbidden` |
+
+As respostas de segurança preservaram `application/problem+json`. A obtenção do token CSRF e o uso de cookies foram realizados através dos contratos existentes.
+
+#### Cadastro e autenticação com senhas longas
+
+Foram criadas duas contas sintéticas exclusivas, utilizando senhas virtuais geradas para esse teste:
+
+- ASCII: 127 ocorrências de `a` seguidas de `X` (128 caracteres e 128 bytes UTF-8);
+- multibyte: 128 ocorrências de `é` (128 caracteres e 256 bytes UTF-8).
+
+Cada tentativa utilizou uma sessão independente. O cliente obteve um token em `GET /api/auth/csrf`, preservou o cookie de sessão, utilizou o header retornado pelo servidor e enviou o cadastro como JSON ou o login como formulário URL-encoded. O login incorreto foi executado com a senha ASCII divergindo apenas no último caractere (`Y` em vez de `X`).
+
+Resultados da primeira execução manual:
+
+| Operação | Status HTTP | Tempo (ms) |
+|----------|------------|-----------:|
+| Cadastro ASCII | `201` | 720,091 |
+| Cadastro multibyte | `201` | 95,283 |
+| Login ASCII incorreto | `401` | 254,672 |
+| Login ASCII correto | `200` | 87,528 |
+| Consulta da sessão ASCII | `200` | 9,947 |
+| Login multibyte correto | `200` | 80,535 |
+| Consulta da sessão multibyte | `200` | 3,940 |
+
+As respostas de cadastro continham somente o UUID da conta criada. A consulta a `/api/auth/me` confirmou os usernames correspondentes à sessão autenticada.
+
+Os tempos acima incluem o processamento HTTP e eventuais efeitos de inicialização. Não são utilizados como benchmark isolado do algoritmo.
+
+#### Inspeção da persistência
+
+As contas foram consultadas em `metopa_test`, verificando somente metadados dos hashes:
+
+| Propriedade | Resultado |
+|-------------|-----------|
+| Prefixo | `{argon2}` |
+| Algoritmo | `argon2id` |
+| Versão | `v=19` |
+| Parâmetros | `m=19456,t=2,p=1` |
+| Comprimento | 105 caracteres |
+| Limite da coluna | 255 caracteres |
+| Coluna | `VARCHAR(255) NOT NULL` |
+| Papel | `USER` |
+
+A consulta confirmou os dois registros e a compatibilidade da configuração com o schema existente, sem exibir o conteúdo integral dos hashes.
+
+Para a inspeção de uma conta sintética identificada previamente, pode-se utilizar:
+
+```sql
+SELECT
+    username,
+    split_part(password_hash, '$', 1) AS encoder,
+    split_part(password_hash, '$', 2) AS algorithm,
+    split_part(password_hash, '$', 3) AS version,
+    split_part(password_hash, '$', 4) AS parameters,
+    length(password_hash) AS hash_length,
+    length(password_hash) <= 255 AS fits_column,
+    role
+FROM user_account
+WHERE username = '<username-da-conta-sintetica>';
+```
+
+#### Compatibilidade com BCrypt legado
+
+Uma terceira conta sintética foi criada exclusivamente em `metopa_test`, com um hash gerado por `BCryptPasswordEncoder` utilizando as dependências runtime resolvidas pelo Maven e prefixo `{bcrypt}`. O hash tinha 68 caracteres.
+
+| Operação | Resultado |
+|----------|-----------|
+| Login com senha incorreta | `401 Unauthorized` |
+| Login com senha correta | `200 OK` |
+| Consulta do usuário autenticado | `200 OK` |
+| Comparação do hash persistido antes e depois | Exatamente igual |
+
+Nenhuma conta existente foi alterada. O procedimento confirmou que a mudança de algoritmo padrão não exige redefinição ou migração automática de senhas BCrypt válidas.
+
+#### Avaliação local de latência
+
+A avaliação foi executada no MacBook Air de desenvolvimento, com Intel Core i5 e 8 GB de RAM, utilizando Python 3.12.3 e a biblioteca padrão para requisições HTTP.
+
+Foram utilizadas as três contas sintéticas previamente preparadas, com os seguintes critérios:
+
+- três rodadas de aquecimento, uma autenticação por cenário a cada rodada (nove autenticações descartadas);
+- vinte rodadas medidas, uma autenticação por cenário a cada rodada (60 autenticações);
+- execução sequencial, sem concorrência;
+- sessão independente a cada tentativa;
+- obtenção do token CSRF antes da medição;
+- envio do formulário de login e leitura da resposta dentro do intervalo medido;
+- medição com relógio monotônico (`time.perf_counter()`);
+- verificação de HTTP 200 e consulta a `GET /api/auth/me` fora do intervalo medido;
+- P95 calculado pelo método nearest-rank (19ª observação ordenada, para 20 amostras).
+
+Resultados em milissegundos:
+
+| Cenário | Amostras | Mínimo | Média | Mediana | P95 | Máximo |
+|---------|---------:|-------:|------:|--------:|----:|-------:|
+| Argon2id ASCII | 20 | 49,76 | 54,60 | 52,27 | 62,73 | 64,50 |
+| Argon2id multibyte | 20 | 47,08 | 54,12 | 50,38 | 77,33 | 87,48 |
+| BCrypt legado | 20 | 88,08 | 91,36 | 89,29 | 99,43 | 109,32 |
+
+As 60 autenticações medidas foram bem-sucedidas. A média Argon2id ficou próxima de 54 ms nos dois cenários e todas as observações Argon2id foram inferiores a 100 ms.
+
+A avaliação inclui a latência HTTP, a cadeia de segurança e o acesso ao banco. Não isola o custo criptográfico, não compara resistência dos algoritmos, não estabelece limites de latência para produção e não mede consumo de recursos ou capacidade sob concorrência. O P95 é descritivo da pequena amostra local. Os parâmetros escolhidos para o MVP foram preservados; testes de carga e dimensionamento de memória deverão ser avaliados separadamente.
+
+#### Encerramento e limpeza
+
+Após a validação, o servidor foi encerrado. As três contas sintéticas foram removidas por seus usernames exatos exclusivamente de `metopa_test`, com confirmação de zero contas remanescentes. Os arquivos temporários de cookies, respostas, geração do hash e o diretório isolado de storage foram removidos.
+
+O banco de desenvolvimento e seus arquivos permaneceram fora do procedimento.
 
 ## 5. Estratégia de desenvolvimento
 
@@ -2036,7 +2209,63 @@ A normalização de respostas HTTP pode distinguir:
 
 Entretanto, nem toda resposta `403` representa uma falha de CSRF, e uma resposta `403` não implica necessariamente que a sessão autenticada foi encerrada.
 
-A integração definitiva da correção deve preceder o início de `feature/session-authentication` no frontend.
+A correção foi integrada pelo PR #41, com CI pré-merge e pós-merge aprovadas, estabelecendo `backend-mvp-v0.1.1` antes da implementação de `feature/session-authentication` no frontend.
+
+### 5.16. Exemplo: correção da codificação de senhas
+
+A branch `fix/password-encoding` foi criada a partir de `2c9134e`, após a identificação de uma incompatibilidade durante a revisão do contrato de cadastro do frontend.
+
+#### Diagnóstico e RED
+
+`CreateUserCommand` utiliza `@NotBlank` e `@Size(min = 12, max = 128)`. O encoder original retornado por `PasswordEncoderFactories.createDelegatingPasswordEncoder()` utilizava BCrypt para novas senhas.
+
+A reprodução com as dependências resolvidas no projeto revelou:
+
+| Entrada | Bytes UTF-8 | Encoder BCrypt original |
+|---------|------------:|-------------------------|
+| 12 caracteres ASCII | 12 | Aceita |
+| 72 caracteres ASCII | 72 | Aceita |
+| 73 caracteres ASCII | 73 | Rejeitada |
+| 128 caracteres ASCII | 128 | Rejeitada |
+| 36 ocorrências de é | 72 | Aceita |
+| 37 ocorrências de é | 74 | Rejeitada |
+
+A falha apresentava:
+
+```text
+IllegalArgumentException: password cannot be more than 72 bytes
+```
+
+Foi criada a classe `SecurityConfigurationTests`. A primeira execução dos nove cenários de regressão confirmou uma falha de asserção, três erros e cinco testes aprovados.
+
+Antes da correção, a primeira versão de `UserRegistrationIntegrationTests` reproduziu o problema através do servidor HTTP real: o cadastro com 12 caracteres ASCII passou, enquanto os cadastros com 128 caracteres ASCII e 128 ocorrências de é falharam. A exceção não tratada do encoder resultou em HTTP 401 após o processamento interno de erro; isso não representava uma falha de autenticação do cadastro.
+
+#### GREEN e regressão
+
+Foi introduzida a dependência `org.bouncycastle:bcprov-jdk18on:1.87` após confirmar que a versão não estava gerenciada pelo effective POM.
+
+A configuração passou a utilizar `DelegatingPasswordEncoder`, com Argon2id (`argon2`) para novas senhas e BCrypt (`bcrypt`) para verificação de credenciais existentes. Os parâmetros Argon2id são salt de 16 bytes, hash de 32 bytes, paralelismo 1, memória de 19456 KiB e duas iterações.
+
+A política de senha, o modelo de autenticação, a segurança HTTP e a persistência foram preservados. Não há migração de hashes ou atualização automática de credenciais legadas nesta entrega.
+
+Os nove testes do encoder e os três cenários iniciais de integração passaram após a correção. A cobertura foi ampliada para dez testes do encoder, incluindo os parâmetros do hash, e oito testes de integração, incluindo os limites inválidos, a autenticação real, a preservação da entrada original e a conta BCrypt legada.
+
+#### Validação final local
+
+A validação direcionada aprovou os 38 testes das cinco classes de identidade e segurança descritas na seção 4.4. A execução isolada completa confirmou:
+
+```text
+Tests run: 522
+Failures: 0
+Errors: 0
+Skipped: 0
+
+BUILD SUCCESS
+```
+
+O JAR foi empacotado e validado operacionalmente, incluindo inspeção dos hashes no PostgreSQL, autenticação legada e medições de latência (seção 4.9).
+
+Os commits de implementação e testes são `7e28cf5` e `8fd517f`. A integração protegida e a publicação de `backend-mvp-v0.1.2` são as próximas etapas.
 
 ## 6. Cobertura funcional
 
@@ -2053,6 +2282,9 @@ Os testes verificam:
 - persistência;
 - geração de identificadores;
 - armazenamento seguro das senhas;
+- Argon2id como algoritmo padrão, parâmetros e salts independentes;
+- senhas longas ASCII e multibyte, limites de cadastro e preservação da entrada;
+- verificação BCrypt legada sem atualização automática do hash;
 - autenticação;
 - sessões HTTP;
 - login e logout;
@@ -2086,6 +2318,8 @@ UserControllerTests
 AuthenticationIntegrationTests
 WebSecurityAuthorizationTests
 SecurityErrorResponseIntegrationTests
+SecurityConfigurationTests
+UserRegistrationIntegrationTests
 ```
 
 O registro regular não deve conceder privilégios administrativos.
@@ -2334,7 +2568,7 @@ Os testes de `LocalBinaryStorageTests` e `StorageOperationGuardIntegrationTests`
 
 Os números das classes referem-se à validação dessa implementação.
 
-Esses testes integravam a suíte histórica de 495 testes e permanecem incluídos na suíte atual de 504 testes.
+Esses testes integravam a suíte histórica de 495 testes e permanecem incluídos na suíte atual de 522 testes.
 
 Não representam uma suíte adicional separada.
 
@@ -2654,6 +2888,42 @@ A correção preserva o significado das respostas:
 
 Uma resposta `403` não deve ser interpretada automaticamente como encerramento da sessão.
 
+### 7.9. Matriz de regressão da codificação de senhas
+
+`SecurityConfigurationTests` contém dez testes unitários, abrangendo:
+
+- encoder padrão Argon2id e prefixo delegado;
+- parâmetros de memória, iterações e paralelismo;
+- tamanhos do salt e do hash;
+- codificação e verificação de senha ASCII de 128 caracteres;
+- codificação e verificação de senha multibyte de 128 caracteres;
+- diferenciação de entradas após 72 bytes;
+- rejeição de senha incorreta;
+- geração de hashes diferentes para a mesma senha;
+- verificação de hashes BCrypt existentes;
+- compatibilidade com o limite de persistência de 255 caracteres.
+
+Essa lista descreve os comportamentos cobertos; um teste pode verificar mais de uma propriedade. A classe não exige servidor HTTP ou banco de dados.
+
+`UserRegistrationIntegrationTests` contém oito testes utilizando servidor HTTP real, persistência PostgreSQL e autenticação por sessão.
+
+| Cenário | Verificações |
+|---------|--------------|
+| Senha ASCII de 12 caracteres | Cadastro 201, hash Argon2id e autenticação |
+| Senha ASCII de 128 caracteres | Cadastro 201, hash Argon2id e autenticação |
+| 128 ocorrências de é (256 bytes UTF-8) | Cadastro 201, hash Argon2id e autenticação |
+| Senha ASCII de 11 caracteres | Cadastro 400 e ausência de novo registro |
+| Senha ASCII de 129 caracteres | Cadastro 400 e ausência de novo registro |
+| Senha divergente após os primeiros 72 bytes | Login incorreto rejeitado com 401 e login original aceito |
+| Senha com espaços e representação Unicode distinta | Somente a entrada original autentica; sem trim ou normalização |
+| Conta legada BCrypt | Login incorreto 401, login correto 200 e hash original inalterado |
+
+Os cenários bem-sucedidos de cadastro verificam também que a resposta não expõe senha ou hash, que o comprimento do hash persistido é compatível com a coluna e que o login permite consultar a identidade correta através de `/api/auth/me`.
+
+A validação do comprimento segue a semântica de `String.length()` em Java (unidades de código UTF-16). Os exemplos multibyte utilizam caracteres BMP. Os testes não alegam que o limite seja de 128 grafemas ou 128 bytes.
+
+Os cenários de autenticação utilizam tokens CSRF e sessões correspondentes. A cobertura é complementada pelas classes de autenticação e autorização existentes, preservando as respostas HTTP de segurança.
+
 ## 8. Testes de persistência
 
 O PostgreSQL é utilizado nos testes que dependem de comportamento relacional real.
@@ -2903,6 +3173,16 @@ A reconciliação não exige novas migrations.
 A estrutura existente, até a V18, fornece as referências necessárias.
 
 A correção das respostas de segurança também mantém inalterado o schema relacional.
+
+### 8.12. Persistência das credenciais
+
+A coluna `user_account.password_hash`, definida desde a migration V2 como `VARCHAR(255) NOT NULL`, continua suficiente para a configuração atual de Argon2id.
+
+Os testes verificam hashes persistidos com o prefixo `{argon2}` e verificam a correspondência com a senha original. A inspeção operacional confirmou hashes de 105 caracteres, com os parâmetros configurados, e a preservação do papel `USER`.
+
+O teste de compatibilidade prepara uma conta com hash `{bcrypt}`, autentica o usuário e confirma que o hash original permanece inalterado. Os testes de validação de entradas inválidas confirmam que nenhuma conta correspondente é criada.
+
+A alteração não requer novas migrations, e as 18 migrations históricas permanecem preservadas.
 
 ## 9. Testes de armazenamento binário
 
@@ -3763,7 +4043,7 @@ O GitHub Actions configura seu próprio banco `metopa_ci` por variáveis de ambi
 
 ### 12.5. Isolamento dos testes HTTP reais
 
-`SecurityErrorResponseIntegrationTests` utiliza uma porta HTTP aleatória.
+`SecurityErrorResponseIntegrationTests` e `UserRegistrationIntegrationTests` utilizam servidor HTTP real em porta aleatória.
 
 Isso evita depender de um servidor de desenvolvimento previamente iniciado em `localhost:8080`.
 
@@ -4185,6 +4465,21 @@ Também é necessário verificar se:
 
 A inicialização operacional da correção de segurança foi aprovada após a configuração explícita do datasource e do storage temporário.
 
+### 13.13. Falha de codificação de senhas longas
+
+O encoder BCrypt anterior rejeitava senhas superiores a 72 bytes em UTF-8, ainda que a entrada respeitasse os limites de comprimento do contrato de cadastro. O erro observado foi `IllegalArgumentException: password cannot be more than 72 bytes`.
+
+O processamento secundário de uma exceção não tratada pode mascarar sua causa no status HTTP observado. A investigação deve consultar a causa original e os logs, em vez de interpretar automaticamente o status como falha de credenciais ou CSRF.
+
+A validação direcionada da correção consiste em:
+
+```bash
+./mvnw -Dtest=SecurityConfigurationTests test
+./scripts/test-backend.sh UserRegistrationIntegrationTests
+```
+
+Verifique a dependência Bouncy Castle, o encoder padrão, a compatibilidade legada, os limites do contrato e o datasource de testes. Não trunque ou normalize a senha para contornar a limitação antiga. Não altere hashes existentes nem reduza a política de senha como forma de mascarar uma falha de configuração.
+
 ## 14. Critérios de conclusão de uma alteração
 
 Antes de concluir uma feature ou correção no backend, recomenda-se verificar:
@@ -4196,6 +4491,7 @@ Antes de concluir uma feature ou correção no backend, recomenda-se verificar:
 - [ ] Testes relacionados aprovados.
 - [ ] Cenários de erro considerados.
 - [ ] Autenticação e autorização verificadas.
+- [ ] Política de senha e compatibilidade de credenciais legadas verificadas quando aplicável.
 - [ ] CSRF considerado nas operações de escrita.
 - [ ] Distinção entre `401` e `403` preservada.
 - [ ] Contratos de erro verificados.
@@ -4276,7 +4572,7 @@ A conclusão dessa implementação estabeleceu a referência histórica:
 backend-mvp-v0.1.0
 ```
 
-### Correção das respostas de segurança — validada localmente
+### Correção das respostas de segurança — integrada
 
 A branch:
 
@@ -4301,9 +4597,20 @@ A validação inclui:
 - empacotamento do JAR;
 - validação operacional através de requisições HTTP reais.
 
-A tag `backend-mvp-v0.1.0` permanece inalterada.
+A correção foi integrada à `main` em 15/12/2026 pelo PR #41, merge commit `2c9134e`, com CI pré-merge e pós-merge aprovadas. Foi publicada a tag `backend-mvp-v0.1.1`. A tag `backend-mvp-v0.1.0` permanece inalterada.
 
-A conclusão definitiva da correção depende da integração protegida à `main` e da aprovação da CI correspondente.
+### Correção da codificação de senhas — validada localmente
+
+A branch `fix/password-encoding` adota Argon2id para novas senhas e mantém a verificação de hashes BCrypt existentes. A validação inclui:
+
+- reprodução do defeito no encoder e no endpoint de cadastro;
+- dez testes unitários de configuração e oito testes de integração;
+- regressão das verificações de segurança existentes;
+- suíte completa de 522 testes aprovados;
+- validação operacional do JAR, persistência, autenticação legada e latência;
+- limpeza das contas sintéticas e dos recursos temporários.
+
+Os marcos históricos permanecem preservados. A integração protegida e a aprovação da CI pós-merge precederão a publicação de `backend-mvp-v0.1.2`.
 
 ### Integração com o frontend
 
@@ -4322,15 +4629,11 @@ A branch `feature/http-client` foi integrada em 12/12/2026 pelo Pull Request #9.
 
 Durante a integração real, a infraestrutura HTTP do frontend evidenciou a inconsistência corrigida no backend.
 
-A próxima etapa prevista no frontend é:
+A branch `feature/session-authentication` foi posteriormente integrada pelo PR #10, merge commit `492103f`, com 267 testes aprovados, utilizando a referência `backend-mvp-v0.1.1`.
 
-```text
-feature/session-authentication
-```
+O frontend está na branch `feature/user-registration`, temporariamente pausada durante a revisão do contrato de cadastro até a publicação de `backend-mvp-v0.1.2`.
 
-Essa etapa deverá utilizar a referência atualizada do backend após a conclusão da correção de segurança.
-
-Os testes de autenticação do frontend deverão considerar os contratos estabelecidos pelo backend, especialmente:
+Os testes de autenticação do frontend consideram os contratos estabelecidos pelo backend, especialmente:
 
 - obtenção de tokens CSRF;
 - manutenção de cookies;
@@ -4342,6 +4645,8 @@ Os testes de autenticação do frontend deverão considerar os contratos estabel
 - tratamento de `403`;
 - respostas estruturadas de erro;
 - preservação do estado autenticado diante de determinadas requisições rejeitadas.
+
+A retomada do cadastro deverá considerar a política de 12 a 128 unidades de código UTF-16, a preservação integral da senha, o envio de JSON e CSRF válido, a resposta 201 com o identificador da conta e os erros de validação, segurança e unicidade. Não deve introduzir o limite legado de 72 bytes no frontend.
 
 As suítes de backend e frontend possuem responsabilidades complementares.
 
@@ -4359,7 +4664,8 @@ Também poderão ser avaliados:
 - índices PostgreSQL;
 - novos filtros de descoberta;
 - novos fluxos administrativos;
-- testes de desempenho;
+- testes de desempenho e capacidade sob autenticação concorrente, incluindo uso de memória;
+- avaliação de atualização gradual dos hashes BCrypt legados, caso essa estratégia seja implementada;
 - infraestrutura de armazenamento diferente;
 - estratégias de limpeza durável;
 - maior isolamento dos testes;

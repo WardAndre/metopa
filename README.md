@@ -22,21 +22,21 @@ Essa tag referencia o commit `4bfc47e`, correspondente ao merge do Pull Request 
 
 O marco original do backend MVP possui 495 testes automatizados aprovados.
 
-Durante a implementação e integração do frontend, foi identificada uma inconsistência nas respostas HTTP de segurança relacionadas à proteção CSRF. A correção está sendo desenvolvida na branch `fix/security-error-responses`, preservando os mecanismos existentes de autenticação e autorização.
+Durante a integração com o frontend, foi identificada uma inconsistência nas respostas HTTP de segurança relacionadas à proteção CSRF. A correção foi integrada à branch `main` em 15 de dezembro de 2026 pelo Pull Request #41, com merge commit `2c9134e`, após aprovação das verificações pré-merge e pós-merge. Esse marco, identificado pela tag anotada `backend-mvp-v0.1.1`, possui 504 testes automatizados aprovados.
 
-O backend possui atualmente **504 testes automatizados aprovados na última validação local**, realizada em 14 de dezembro de 2026 com `./scripts/test-backend.sh`, que executa `./mvnw clean verify` em um ambiente de testes isolado.
+Durante a revisão do contrato de cadastro no frontend, foi identificada uma incompatibilidade entre a política de senhas de 12 a 128 caracteres e o limite de 72 bytes do BCrypt. A branch `fix/password-encoding` adota Argon2id para novas senhas, preservando a verificação das credenciais BCrypt existentes, sem redefinição de senhas ou alteração do schema.
 
-A correção também foi validada através de testes de integração com servidor HTTP real e da execução direta do JAR executável.
+O backend possui **522 testes automatizados aprovados na última validação local**, realizada em 21 de dezembro de 2026 com `./scripts/test-backend.sh`, que executa `./mvnw clean verify` em um ambiente de testes isolado.
 
-A integração definitiva dessa correção à branch `main` depende da conclusão da revisão, da documentação e das verificações obrigatórias do CI.
+A correção de codificação de senhas também foi validada através de testes de integração com servidor HTTP real, da execução direta do JAR, da inspeção dos hashes no PostgreSQL e de medições locais de latência de autenticação. A integração definitiva depende da revisão, do Pull Request, dos checks obrigatórios e da validação pós-merge.
 
-A tag `backend-mvp-v0.1.0` permanece preservada como referência histórica da conclusão do backend MVP. Uma nova referência de integração será estabelecida após a conclusão da correção.
+As tags `backend-mvp-v0.1.0` e `backend-mvp-v0.1.1` permanecem preservadas. A tag `backend-mvp-v0.1.2` está planejada como nova referência de integração, a ser publicada após a conclusão dessas etapas.
 
 O frontend é desenvolvido em um repositório independente:
 
 - [Metopa Frontend](https://github.com/WardAndre/metopa-frontend)
 
-A fundação técnica do frontend está implementada, incluindo a infraestrutura compartilhada de comunicação HTTP. A próxima etapa de integração corresponde aos fluxos de autenticação baseada em sessão.
+A fundação técnica, a infraestrutura compartilhada de comunicação HTTP e a autenticação baseada em sessão estão implementadas. A branch `feature/session-authentication` foi integrada pelo PR #10 (merge commit `492103f`), com 267 testes aprovados. A implementação de `feature/user-registration` está temporariamente pausada na verificação do contrato de cadastro, aguardando a nova referência de integração do backend.
 
 A suíte de testes do backend cobre regras de domínio, persistência, autenticação, autorização, APIs HTTP, armazenamento de arquivos, transações, concorrência, descoberta pública, moderação administrativa e reconciliação de arquivos órfãos.
 
@@ -51,7 +51,8 @@ O projeto possui integração contínua com GitHub Actions para validar Pull Req
 - Spring Modulith 2.1.1
 - Spring Web MVC
 - Spring Data JPA / Hibernate
-- Spring Security
+- Spring Security (Spring Security Crypto 7.1.1)
+- Bouncy Castle (`bcprov-jdk18on` 1.87), utilizado pelo encoder Argon2id
 - Bean Validation
 
 ### Persistência e infraestrutura
@@ -144,6 +145,14 @@ O tratamento direto das respostas de acesso negado preserva o status HTTP origin
 
 A correção não modifica os limites entre módulos, as regras de autorização existentes ou o modelo de autenticação baseado em sessão.
 
+### Codificação de senhas
+
+A configuração do `PasswordEncoder` pertence ao módulo `identity`, na classe `SecurityConfiguration`. A aplicação utiliza `DelegatingPasswordEncoder` com Argon2id como algoritmo padrão para novas credenciais (identificador `argon2`) e BCrypt para a verificação dos hashes legados (identificador `bcrypt`).
+
+O serviço de identidade permanece dependente da interface `PasswordEncoder`, sem acoplamento direto aos algoritmos. A autenticação recupera o hash persistido e delega sua verificação ao encoder correspondente ao prefixo.
+
+A política de senha, a autenticação baseada em sessão, a proteção CSRF e as regras de autorização permanecem inalteradas. Não há atualização automática de hashes legados após o login nesta entrega.
+
 ### Integração com o frontend
 
 O Metopa adota uma organização baseada em repositórios independentes:
@@ -164,7 +173,9 @@ Para informações detalhadas, consulte [Arquitetura](docs/ARCHITECTURE.md).
 ### Contas e autenticação
 
 - Criação de contas com validação e normalização dos dados.
-- Armazenamento seguro de senhas com bcrypt.
+- Codificação de novas senhas com Argon2id e verificação das credenciais BCrypt legadas.
+- Suporte à política existente de senhas entre 12 e 128 caracteres, incluindo entradas multibyte.
+- Preservação integral da senha, sem trim, normalização ou truncamento.
 - Autenticação baseada em sessão HTTP.
 - Proteção CSRF para operações que alteram estado.
 - Disponibilização do token CSRF por endpoint dedicado.
@@ -471,6 +482,16 @@ A implementação, as condições de segurança e as limitações da reconcilia�
 ## API HTTP
 
 O Metopa expõe uma API REST para gerenciamento de contas, autenticação, obras, publicações, bibliotecas, progresso de leitura e moderação administrativa.
+
+### Cadastro de usuários
+
+`POST /api/users` aceita os campos `username`, `email`, `displayName` e `password` em JSON. O endpoint é público, mas a proteção CSRF continua obrigatória.
+
+A senha é validada pelo backend com `@NotBlank` e `@Size(min = 12, max = 128)`. O comprimento é avaliado segundo a semântica de `String.length()` em Java (unidades de código UTF-16), não por bytes UTF-8 nem por grafemas. A senha não sofre trim ou normalização; as regras de normalização dos demais campos permanecem inalteradas.
+
+A correção do encoder mantém o contrato de cadastro: senhas válidas de 128 caracteres ASCII e de 128 caracteres multibyte foram aceitas nos testes, sem limitar a entrada a 72 bytes. O cadastro bem-sucedido retorna `201 Created` com o identificador da conta; entradas que violam a política de comprimento retornam `400 Bad Request` com resposta estruturada, quando as demais condições da requisição são válidas. O hash nunca integra a resposta de cadastro.
+
+Consulte [API](docs/API.md) para o contrato completo.
 
 ### Endpoints de autenticação
 
@@ -792,6 +813,18 @@ Para executar os testes de regressão das respostas HTTP de segurança:
 ./scripts/test-backend.sh SecurityErrorResponseIntegrationTests
 ```
 
+Para executar os testes unitários da configuração de codificação de senhas:
+
+```bash
+./mvnw -Dtest=SecurityConfigurationTests test
+```
+
+Para executar os testes de integração do cadastro e da compatibilidade de autenticação:
+
+```bash
+./scripts/test-backend.sh UserRegistrationIntegrationTests
+```
+
 Para executar os testes de autorização HTTP:
 
 ```bash
@@ -828,10 +861,10 @@ O GitHub Actions utiliza seu próprio banco temporário e não executa o script 
 
 ### Última validação local
 
-Resultado de `./scripts/test-backend.sh` (`./mvnw clean verify`) em **14 de dezembro de 2026**, na branch `fix/security-error-responses`:
+Resultado de `./scripts/test-backend.sh` (`./mvnw clean verify`) em **21 de dezembro de 2026**, na branch `fix/password-encoding`:
 
 ```text
-Tests run: 504
+Tests run: 522
 Failures: 0
 Errors: 0
 Skipped: 0
@@ -845,7 +878,7 @@ A execução confirmou:
 - Aprovação dos testes automatizados.
 - Ausência de falhas e erros.
 - Geração do JAR executável do Spring Boot.
-- Duração total de aproximadamente 2 min 14 s.
+- Duração total de aproximadamente 2 min 43 s.
 
 O artefato gerado está disponível em:
 
@@ -860,12 +893,15 @@ target/metopa-0.0.1-SNAPSHOT.jar
 | 21/11/2026 | Backend com moderação mínima | 441 |
 | 28/11/2026 | Conclusão do escopo funcional do backend MVP | 495 |
 | 14/12/2026 | Correção das respostas HTTP de segurança | 504 |
+| 21/12/2026 | Correção da codificação de senhas com Argon2id | 522 |
 
 A implementação da reconciliação introduziu 54 testes adicionais em relação à validação de 21 de novembro de 2026.
 
 A correção das respostas HTTP de segurança introduziu nove novos testes de integração e ampliou as verificações de testes de autorização existentes.
 
-A suíte possui 63 testes adicionais em relação à validação de 21 de novembro de 2026.
+A correção da codificação de senhas introduziu dez testes unitários de configuração do encoder e oito testes de integração de cadastro e autenticação.
+
+A suíte possui 81 testes adicionais em relação à validação de 21 de novembro de 2026.
 
 ### Validação das respostas HTTP de segurança
 
@@ -901,7 +937,7 @@ A classe `WebSecurityAuthorizationTests` também foi revisada para ampliar a val
 |--------|------------------|
 | `SecurityErrorResponseIntegrationTests` | 9 |
 | `WebSecurityAuthorizationTests` | 6 |
-| Suíte completa do backend | 504 |
+| Suíte completa do backend na validação de 14/12/2026 | 504 |
 
 ### Validação operacional das respostas de segurança
 
@@ -997,6 +1033,64 @@ A validação confirmou que a correção preserva a resposta original da proteç
 
 O resultado também confirmou que a aplicação empacotada apresenta o comportamento esperado fora do ambiente de testes automatizados.
 
+### Validação da codificação de senhas
+
+O limite de 72 bytes do encoder BCrypt original foi reproduzido antes da implementação da correção. Senhas ASCII de 128 caracteres e entradas multibyte dentro da política declarada eram rejeitadas pela infraestrutura de codificação. Os testes HTTP reproduziram a falha de cadastro para essas entradas antes da alteração.
+
+A implementação foi validada nas seguintes classes:
+
+| Classe | Testes aprovados |
+|--------|------------------|
+| `SecurityConfigurationTests` | 10 |
+| `UserRegistrationIntegrationTests` | 8 |
+| `AuthenticationIntegrationTests` | 5 |
+| `WebSecurityAuthorizationTests` | 6 |
+| `SecurityErrorResponseIntegrationTests` | 9 |
+
+Os dez testes unitários verificam, entre outros cenários, o algoritmo padrão, os parâmetros configurados, os tamanhos do salt e do hash, a codificação e verificação de senhas longas ASCII e multibyte, a distinção de entradas após os primeiros 72 bytes, senhas incorretas, salts independentes, compatibilidade BCrypt e o limite da coluna de persistência.
+
+Os oito testes de integração utilizam um servidor HTTP real e verificam cadastro nos limites da política, rejeição de senhas de 11 e 129 caracteres, autenticação das contas criadas, preservação de espaços e da representação Unicode, persistência dos hashes e autenticação de conta BCrypt sem alteração do hash legado.
+
+A validação completa totalizou 522 testes aprovados, incluindo os 504 da baseline `backend-mvp-v0.1.1` e os 18 novos testes.
+
+### Validação operacional da codificação de senhas
+
+Em 21 de dezembro de 2026, o JAR executável foi iniciado em `127.0.0.1:8080`, com PostgreSQL real, banco isolado `metopa_test` e diretório temporário de armazenamento.
+
+Foram verificadas as seguintes respostas HTTP através de requisições reais:
+
+| Cenário | Resultado |
+|---------|-----------|
+| Consulta anônima ao usuário autenticado | `401 Unauthorized` |
+| Obtenção do token CSRF | `200 OK` |
+| Login sem token CSRF | `403 Forbidden` |
+| Cadastro com senha ASCII de 128 caracteres (128 bytes UTF-8) | `201 Created` |
+| Cadastro com 128 caracteres é (256 bytes UTF-8) | `201 Created` |
+| Login com senha diferente após os primeiros 72 bytes | `401 Unauthorized` |
+| Login com as senhas ASCII e multibyte corretas | `200 OK` |
+| Consulta da sessão autenticada das novas contas | `200 OK` |
+| Login com senha incorreta de conta legada BCrypt | `401 Unauthorized` |
+| Login com senha correta de conta legada BCrypt | `200 OK` |
+| Consulta da sessão autenticada da conta legada | `200 OK` |
+
+A consulta ao PostgreSQL confirmou que os dois hashes novos possuem prefixo `{argon2}`, algoritmo `argon2id`, versão `19`, parâmetros `m=19456,t=2,p=1` e comprimento de 105 caracteres. A coluna `password_hash` permanece `VARCHAR(255) NOT NULL`. O hash legado `{bcrypt}`, de 68 caracteres, permaneceu exatamente igual após a autenticação.
+
+As três contas sintéticas foram removidas exclusivamente de `metopa_test`, e o diretório temporário de armazenamento foi removido após a validação.
+
+#### Medições de latência de autenticação
+
+A latência HTTP de login foi medida localmente em um MacBook Air com Intel Core i5 e 8 GB de RAM, com Java 25 e PostgreSQL. Foram executadas três rodadas de aquecimento (nove autenticações descartadas das estatísticas) e vinte rodadas medidas, uma autenticação por cenário a cada rodada, totalizando 60 autenticações medidas sem erros.
+
+Utilizaram-se sessões independentes e execução sequencial. A obtenção do token CSRF e a consulta ao usuário autenticado ficaram fora do intervalo medido. Os valores abaixo estão em milissegundos:
+
+| Cenário | Amostras | Mínimo | Média | Mediana | P95 | Máximo |
+|---------|---------:|-------:|------:|--------:|----:|-------:|
+| Argon2id ASCII | 20 | 49,76 | 54,60 | 52,27 | 62,73 | 64,50 |
+| Argon2id multibyte | 20 | 47,08 | 54,12 | 50,38 | 77,33 | 87,48 |
+| BCrypt legado | 20 | 88,08 | 91,36 | 89,29 | 99,43 | 109,32 |
+
+Os resultados referem-se à latência HTTP completa do login, incluindo processamento de segurança e acesso ao banco. O P95 é descritivo da pequena amostra local (método nearest-rank). Não se trata de benchmark isolado dos algoritmos, comparação de resistência criptográfica, teste de carga ou garantia de capacidade de produção. Os parâmetros de Argon2id foram mantidos para o escopo atual do MVP; o dimensionamento sob concorrência deverá ser avaliado antes de uma implantação de produção.
+
 ### Validação operacional da reconciliação
 
 A reconciliação foi validada operacionalmente através de seis cenários executados via Maven:
@@ -1028,6 +1122,9 @@ A suíte de testes cobre:
 - Persistência real no PostgreSQL.
 - Endpoints HTTP e integração com Spring MVC.
 - Autenticação, autorização, sessão e CSRF.
+- Codificação Argon2id, parâmetros, salts e verificação de senhas.
+- Cadastro e autenticação com senhas longas ASCII e multibyte, preservação da entrada e dos limites da política.
+- Compatibilidade com hashes BCrypt legados e preservação do hash após o login.
 - Respostas estruturadas para falhas de segurança.
 - Preservação dos status HTTP de autenticação e acesso negado.
 - Testes de segurança com servidor HTTP real.
@@ -1077,7 +1174,9 @@ A branch `main` possui proteção por regras do GitHub, exigindo Pull Request e 
 
 As verificações pré-merge e pós-merge do Pull Request #40 foram concluídas com sucesso, consolidando o marco `backend-mvp-v0.1.0`.
 
-A correção das respostas HTTP de segurança possui validação local completa. Sua consolidação na branch principal depende da aprovação das verificações do Pull Request e da validação pós-merge.
+As verificações pré-merge e pós-merge do Pull Request #41 foram concluídas com sucesso, consolidando `backend-mvp-v0.1.1`.
+
+A correção da codificação de senhas possui validação local completa (522 testes). Sua consolidação na branch principal e a publicação de `backend-mvp-v0.1.2` dependem da aprovação do Pull Request, dos checks obrigatórios e da validação pós-merge.
 
 Para informações detalhadas, consulte [Testes](docs/TESTING.md).
 
@@ -1116,6 +1215,8 @@ A reconciliação de arquivos órfãos não introduz migrations: utiliza as refe
 
 A correção das respostas HTTP de segurança também não introduz migrations ou alterações no modelo de persistência.
 
+A correção da codificação de senhas também não requer migrations. A coluna `user_account.password_hash`, introduzida na V2 como `VARCHAR(255) NOT NULL`, comporta os hashes BCrypt existentes e os hashes Argon2id gerados com a configuração atual (105 caracteres, incluindo o prefixo). Não há migração em massa ou alteração das credenciais armazenadas.
+
 O schema permanece na versão V18, com 18 migrations versionadas.
 
 As decisões de persistência e integridade estão descritas em [Arquitetura](docs/ARCHITECTURE.md).
@@ -1126,7 +1227,7 @@ A autenticação do MVP utiliza sessões HTTP gerenciadas pelo Spring Security.
 
 As principais medidas implementadas incluem:
 
-- Hash de senhas com bcrypt.
+- Hash de novas senhas com Argon2id, com suporte à verificação dos hashes BCrypt legados através de `DelegatingPasswordEncoder`.
 - Proteção CSRF habilitada.
 - Validação de autenticação para operações privadas.
 - Autorização baseada na propriedade das obras.
@@ -1145,6 +1246,28 @@ As principais medidas implementadas incluem:
 - Restrição do inventário de reconciliação a arquivos regulares com chaves no formato gerenciado.
 - Reconciliação manual, sem endpoint HTTP, com `dry-run` como padrão e exclusão somente mediante modo explícito `delete`.
 - Coordenação transacional da exclusão de arquivos órfãos com os uploads que utilizam `StorageOperationGuard`.
+
+### Segurança de credenciais
+
+A configuração de codificação de senhas em `src/main/java/metopa/identity/internal/SecurityConfiguration.java` utiliza `DelegatingPasswordEncoder`. O identificador padrão é `argon2`, e o identificador `bcrypt` continua registrado para hashes existentes.
+
+O Argon2id utiliza a implementação de `Argon2PasswordEncoder` do Spring Security Crypto, com suporte da dependência `org.bouncycastle:bcprov-jdk18on:1.87`. A versão da dependência está declarada explicitamente no `pom.xml`.
+
+| Parâmetro | Valor |
+|-----------|-------|
+| Algoritmo | Argon2id |
+| Identificador do encoder | `argon2` |
+| Salt | 16 bytes |
+| Hash | 32 bytes |
+| Paralelismo | 1 |
+| Memória | 19 MiB (19456 KiB) |
+| Iterações | 2 |
+
+O formato persistido das novas credenciais começa com `{argon2}$argon2id$v=19$m=19456,t=2,p=1$`. Os hashes legados mantêm o prefixo `{bcrypt}`. Os salts são gerados de forma independente para cada codificação.
+
+Essa configuração resolve a incompatibilidade entre o limite de 72 bytes do BCrypt original e o contrato de senha do cadastro. A senha permanece inalterada quanto a espaços, representação Unicode e comprimento; somente o hash é persistido. A autenticação por sessão, o CSRF, as regras de autorização e os contratos HTTP não foram modificados.
+
+Não há rehash automático, redefinição obrigatória de senha ou migração destrutiva de hashes nesta entrega. Uma eventual atualização gradual das credenciais legadas deverá ser avaliada separadamente. Os parâmetros de custo também deverão ser reavaliados de acordo com o ambiente de implantação e a concorrência esperada.
 
 ### Consistência das respostas de segurança
 
@@ -1219,7 +1342,7 @@ A correção mantém:
 
 Não foi introduzida uma regra global de acesso público ao endpoint `/error` ou aos dispatches de erro.
 
-Também não foram introduzidas novas dependências, migrations ou alterações no modelo de autenticação.
+Na correção das respostas HTTP de segurança não foram introduzidas novas dependências, migrations ou alterações no modelo de autenticação.
 
 A alteração está restrita ao tratamento das respostas de segurança e às respectivas verificações de regressão.
 
@@ -1281,6 +1404,8 @@ O escopo funcional planejado para o backend MVP está implementado, validado e i
 
 ### Ajustes decorrentes da integração com o frontend
 
+#### Respostas HTTP de segurança — backend-mvp-v0.1.1
+
 - [x] Reprodução da inconsistência nas respostas HTTP de segurança.
 - [x] Identificação da alteração indevida de `403 Forbidden` para `401 Unauthorized`.
 - [x] Implementação do tratamento direto de acesso negado.
@@ -1288,12 +1413,28 @@ O escopo funcional planejado para o backend MVP está implementado, validado e i
 - [x] Implementação de testes de regressão com servidor HTTP real.
 - [x] Validação completa dos 504 testes automatizados.
 - [x] Validação operacional através do JAR executável.
-- [ ] Consolidação da documentação técnica.
-- [ ] Integração da correção à branch `main`.
-- [ ] Validação pós-merge.
-- [ ] Estabelecimento da nova referência de integração do backend.
+- [x] Consolidação da documentação técnica.
+- [x] Integração da correção à branch `main` pelo PR #41.
+- [x] Validação pré-merge e pós-merge.
+- [x] Publicação da tag `backend-mvp-v0.1.1`.
 
-Esses ajustes são realizados sem substituir ou alterar o marco histórico `backend-mvp-v0.1.0`.
+#### Codificação de senhas — backend-mvp-v0.1.2 (planejada)
+
+- [x] Diagnóstico da incompatibilidade do limite BCrypt de 72 bytes com o contrato de cadastro.
+- [x] Testes de regressão do encoder original e do endpoint de cadastro.
+- [x] Introdução da dependência Bouncy Castle.
+- [x] Implementação do Argon2id com compatibilidade legada BCrypt.
+- [x] Preservação da política de senha, da sessão, do CSRF e da autorização.
+- [x] Testes de cadastro, autenticação e persistência.
+- [x] Validação completa dos 522 testes automatizados.
+- [x] Validação operacional do JAR e medição local da latência de autenticação.
+- [x] Limpeza dos recursos temporários.
+- [ ] Consolidação da documentação técnica.
+- [ ] Pull Request, CI e integração protegida à branch `main`.
+- [ ] Validação pós-merge.
+- [ ] Publicação da tag `backend-mvp-v0.1.2`.
+
+Esses ajustes preservam os marcos históricos `backend-mvp-v0.1.0` e `backend-mvp-v0.1.1`.
 
 ### Frontend
 
@@ -1306,9 +1447,10 @@ Esses ajustes são realizados sem substituir ou alterar o marco histórico `back
 - [x] Implementação dos design tokens.
 - [x] Implementação dos componentes compartilhados de interface.
 - [x] Implementação da infraestrutura compartilhada de comunicação HTTP.
-- [ ] Implementação da autenticação baseada em sessão.
-- [ ] Integração do gerenciamento de tokens CSRF.
-- [ ] Implementação dos fluxos de navegação autenticada.
+- [x] Implementação da autenticação baseada em sessão.
+- [x] Integração do gerenciamento de tokens CSRF.
+- [x] Implementação dos fluxos de navegação autenticada.
+- [ ] Implementação do cadastro de usuários (aguardando a referência de integração `backend-mvp-v0.1.2`).
 - [ ] Interface de descoberta de obras.
 - [ ] Interface de detalhes e leitura.
 - [ ] Biblioteca pessoal e acompanhamento de leitura.
@@ -1320,7 +1462,9 @@ A branch `feature/http-client` do frontend foi integrada através do Pull Reques
 
 O merge correspondente está identificado pelo commit `28a8fba` no repositório do frontend.
 
-A próxima etapa planejada é `feature/session-authentication`, após a consolidação da correção das respostas de segurança no backend.
+A branch `feature/session-authentication` foi integrada pelo Pull Request #10, com merge commit `492103f` e 267 testes automatizados aprovados.
+
+A branch `feature/user-registration` está na etapa de verificação do contrato de cadastro, aguardando a consolidação da correção de codificação de senhas no backend. A retomada do frontend utilizará `backend-mvp-v0.1.2` como referência de integração após sua publicação.
 
 O planejamento detalhado do frontend está disponível em seu [repositório independente](https://github.com/WardAndre/metopa-frontend).
 
@@ -1389,11 +1533,12 @@ O desenvolvimento prioriza:
 
 Os marcos relevantes do backend são registrados através de tags Git anotadas.
 
-O primeiro marco consolidado é:
+Os marcos consolidados são:
 
 | Tag | Commit | Descrição |
 |-----|--------|-----------|
-| `backend-mvp-v0.1.0` | `4bfc47e` | Conclusão do escopo funcional do backend MVP |
+| `backend-mvp-v0.1.0` | `4bfc47e` | Conclusão do escopo funcional do backend MVP (495 testes) |
+| `backend-mvp-v0.1.1` | `2c9134e` | Correção das respostas HTTP de segurança e referência de integração (504 testes) |
 
 A tag `backend-mvp-v0.1.0` foi criada em 29 de novembro de 2026, após a integração e validação do Pull Request #40.
 
@@ -1407,7 +1552,9 @@ Ela representa o backend com:
 - Integração contínua operacional.
 - Branch principal protegida.
 
-As correções posteriores devem preservar essa referência histórica.
+A tag `backend-mvp-v0.1.1` foi criada em 15 de dezembro de 2026, após integração e validação do Pull Request #41. A correção de codificação de senhas está sendo concluída na branch `fix/password-encoding`, com 522 testes aprovados localmente. A tag `backend-mvp-v0.1.2` será criada somente após a aprovação do Pull Request, integração à `main` e validação pós-merge; ainda não constitui uma referência publicada.
+
+As correções posteriores devem preservar as duas referências históricas já publicadas.
 
 Novos marcos de integração serão estabelecidos após a conclusão das respectivas alterações, aprovação do CI, integração à branch `main` e validação pós-merge.
 

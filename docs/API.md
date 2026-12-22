@@ -8,6 +8,8 @@ Este documento descreve os contratos implementados no backend. Os exemplos utili
 
 A API constitui a fronteira de integração entre o backend e o [Metopa Frontend](https://github.com/WardAndre/metopa-frontend), desenvolvido em um repositório independente.
 
+A referência de integração publicada é `backend-mvp-v0.1.1` (commit `2c9134e`), que consolidou a correção das respostas HTTP de segurança. A branch `fix/password-encoding`, validada localmente com 522 testes em 21 de dezembro de 2026, corrige a incompatibilidade entre a política de senhas do cadastro e o encoder original, sem alterar os endpoints ou os contratos HTTP existentes. A referência `backend-mvp-v0.1.2` será publicada após a integração protegida e validação pós-merge.
+
 A reconciliação de arquivos órfãos é uma operação de manutenção executada por linha de comando (CLI), com o profile `reconciliation`. Não há endpoint HTTP para essa operação. As instruções de execução estão no [README](../README.md).
 
 ## Visão geral
@@ -304,27 +306,74 @@ Exemplo:
 
 Regras:
 
-- `username`, `email`, `displayName` e `password` devem atender às validações da aplicação;
-- username e e-mail são normalizados;
+- `username`, `email`, `displayName` e `password` são obrigatórios e devem atender às validações da aplicação;
+- username e e-mail são normalizados com trim e conversão para minúsculas;
+- display name é normalizado com trim;
 - username e e-mail devem ser únicos;
 - o UUID da conta é gerado pelo domínio;
-- a senha é armazenada como hash bcrypt, nunca em texto puro;
+- novas senhas são armazenadas como hashes Argon2id, nunca em texto puro;
 - novas contas recebem o papel regular `USER`;
 - o registro público não permite solicitar o papel `ADMIN`.
+
+#### Validação dos campos
+
+| Campo | Regra |
+|-------|-------|
+| `username` | Não vazio nem composto exclusivamente por espaços em branco; comprimento de 3 a 50 |
+| `email` | Não vazio nem composto exclusivamente por espaços em branco; formato de e-mail válido; comprimento máximo de 254 |
+| `displayName` | Não vazio nem composto exclusivamente por espaços em branco; comprimento máximo de 100 |
+| `password` | Não vazio nem composto exclusivamente por espaços em branco; comprimento de 12 a 128 |
+
+Os limites correspondem às validações de `CreateUserCommand`, após a normalização aplicável aos campos de identificação.
+
+#### Política de senha
+
+O contrato de cadastro utiliza `@NotBlank` e `@Size(min = 12, max = 128)` para o campo `password`. O comprimento é avaliado em unidades de código UTF-16, conforme `String.length()` em Java, inclusive os limites de 12 e 128. Não corresponde ao número de bytes UTF-8 nem necessariamente ao número de pontos de código Unicode ou grafemas.
+
+A senha não sofre trim, conversão para minúsculas, normalização Unicode ou truncamento pela aplicação. Espaços iniciais e finais fazem parte de uma senha válida, desde que ela satisfaça as validações. Não há exigência adicional de letras maiúsculas, dígitos ou símbolos no contrato atual.
+
+O encoder anterior utilizado para novos cadastros era BCrypt, que rejeitava entradas superiores a 72 bytes. A correção adota Argon2id e preserva integralmente o contrato existente. O limite de 72 bytes não deve ser reproduzido como validação do cadastro no frontend.
+
+Exemplos de entradas verificadas:
+
+| Entrada | Comprimento Java | Bytes UTF-8 | Resultado de cadastro, com os demais dados válidos |
+|---------|-----------------:|------------:|----------------------------------------------------|
+| 11 caracteres ASCII | 11 | 11 | `400 Bad Request` |
+| 12 caracteres ASCII | 12 | 12 | `201 Created` |
+| 128 caracteres ASCII | 128 | 128 | `201 Created` |
+| 128 ocorrências de `é` (U+00E9) | 128 | 256 | `201 Created` |
+| 129 caracteres ASCII | 129 | 129 | `400 Bad Request` |
+
+A aplicação preserva a representação original da senha mesmo quando duas entradas visualmente semelhantes possuem representações Unicode diferentes. O cliente deve enviar exatamente a senha fornecida pelo usuário, sem transformações.
+
+Os hashes BCrypt existentes continuam válidos para autenticação; os novos hashes utilizam Argon2id. O algoritmo, seus parâmetros e o hash são detalhes internos do backend e não fazem parte do payload público.
+
+#### Respostas
 
 Resposta de sucesso:
 
 ```http
 201 Created
+Content-Type: application/json
 ```
+
+```json
+{
+  "id": "7cf3eb23-40c9-49cb-92e7-93c8e509e6bd"
+}
+```
+
+O corpo contém somente o identificador da conta criada, não a senha nem o hash. O cadastro não deve ser interpretado como confirmação de que o usuário está autenticado; o fluxo de autenticação continua utilizando o endpoint de login e a consulta de sessão.
 
 Possíveis respostas:
 
 ```text
-400 → dados inválidos
+400 → dados inválidos, incluindo senha fora dos limites de comprimento
 403 → token CSRF ausente ou inválido
 409 → username ou e-mail já utilizado
 ```
+
+Os erros de validação mantêm o tratamento estruturado existente. Uma senha válida no contrato de cadastro não deve ser rejeitada apenas por possuir mais de 72 bytes em UTF-8. As regras existentes de unicidade e de proteção CSRF continuam aplicáveis.
 
 ### 1.2. Obter token CSRF
 
@@ -347,6 +396,7 @@ As informações retornadas incluem:
 | Campo | Descrição |
 |-------|-----------|
 | `headerName` | Nome do header que deve transportar o token |
+| `parameterName` | Nome do parâmetro CSRF informado pelo servidor |
 | `token` | Valor do token CSRF |
 
 Exemplo ilustrativo dos campos necessários ao cliente:
@@ -354,6 +404,7 @@ Exemplo ilustrativo dos campos necessários ao cliente:
 ```json
 {
   "headerName": "X-CSRF-TOKEN",
+  "parameterName": "_csrf",
   "token": "generated-csrf-token"
 }
 ```
@@ -389,7 +440,11 @@ Campos:
 | Campo | Descrição |
 |-------|-----------|
 | `username` | Nome de usuário |
-| `password` | Senha da conta |
+| `password` | Senha original da conta, sem transformações |
+
+O cliente deve realizar a codificação correta do formulário em UTF-8 e preservar integralmente a senha, inclusive espaços iniciais e finais e caracteres multibyte. A política de comprimento do cadastro não deve ser utilizada para alterar o valor enviado no login.
+
+A verificação de credenciais ocorre internamente de acordo com o identificador do encoder armazenado: Argon2id para as novas contas ou BCrypt para contas legadas. O contrato de login permanece o mesmo; não há necessidade de redefinir senhas legadas nem informar o algoritmo na requisição. A autenticação bem-sucedida de uma conta BCrypt não modifica o hash legado nesta entrega.
 
 Exemplo ilustrativo do corpo:
 
@@ -2795,6 +2850,8 @@ O PostgreSQL complementa essas validações garantindo a integridade dos registr
 
 A correção das respostas HTTP de segurança não introduz novas migrations ou alterações nas constraints existentes.
 
+A correção da codificação de senhas também preserva o schema. A coluna `user_account.password_hash` continua sendo `VARCHAR(255) NOT NULL`; os hashes Argon2id produzidos pela configuração atual ocupam 105 caracteres, incluindo o prefixo. A compatibilidade com as credenciais BCrypt existentes é mantida sem migração de dados.
+
 ---
 
 ## 10. Integração com o frontend
@@ -2804,6 +2861,16 @@ O frontend do Metopa utiliza a API HTTP como fronteira de comunicação com o ba
 Os repositórios possuem arquitetura, documentação, testes automatizados e ciclos de desenvolvimento independentes.
 
 A integração deve respeitar os contratos implementados pelo backend.
+
+### Integração do cadastro
+
+O fluxo de cadastro deve respeitar as validações descritas em [Criar conta](#11-criar-conta). O frontend deve obter o token CSRF, preservar os cookies associados à sessão e enviar o payload JSON para `POST /api/users`.
+
+A validação de comprimento do campo `password` deve ser compatível com as unidades de código UTF-16 utilizadas pelo backend. Não deve implementar o limite legado de 72 bytes do BCrypt, normalizar ou truncar a senha, nem inferir regras de complexidade que não existam no contrato. Caso haja confirmação de senha na interface, esse campo permanece responsabilidade do frontend e não integra o payload da API.
+
+O retorno `201 Created` representa a criação da conta, com o UUID no campo `id`. O frontend deve tratar separadamente o fluxo de login, quando aplicável, mantendo a distinção entre erros de validação (`400`), proteção CSRF (`403`) e conflitos de unicidade (`409`).
+
+A implementação de `feature/user-registration` deve utilizar a referência `backend-mvp-v0.1.2` após a publicação dessa tag. A branch de autenticação baseada em sessão já foi integrada no frontend pelo PR #10.
 
 ### Gerenciamento de sessão
 
@@ -2896,6 +2963,23 @@ As respostas apresentaram o formato estruturado esperado.
 A correção preserva a rejeição original de acesso negado sem tornar `/error` publicamente acessível.
 
 Os testes automatizados também cobrem credenciais inválidas, token CSRF inválido, autenticação bem-sucedida, encerramento de sessão, preservação da sessão após logout rejeitado e acesso aos endpoints públicos.
+
+Os testes de regressão da codificação de senhas ampliaram a validação do contrato de cadastro e autenticação. Na branch `fix/password-encoding`, os dez testes de configuração do encoder e os oito testes de integração de cadastro foram aprovados, juntamente com a suíte completa de 522 testes.
+
+A validação operacional do JAR em 21 de dezembro de 2026 confirmou, adicionalmente:
+
+| Cenário | Resposta esperada | Resposta obtida |
+|---------|-------------------|-----------------|
+| `GET /api/auth/csrf` | `200` | `200` |
+| Cadastro de senha ASCII com 128 caracteres | `201` | `201` |
+| Cadastro de 128 ocorrências de `é` (256 bytes UTF-8) | `201` | `201` |
+| Login com senha diferente após os primeiros 72 bytes | `401` | `401` |
+| Login com as senhas longas corretas | `200` | `200` |
+| Consulta da sessão após login | `200` | `200` |
+| Login de conta BCrypt legada com senha incorreta | `401` | `401` |
+| Login de conta BCrypt legada com senha correta | `200` | `200` |
+
+As verificações de persistência confirmaram os hashes Argon2id e a preservação integral do hash BCrypt legado após login. Os mecanismos de sessão, CSRF e autorização continuam os mesmos.
 
 A estratégia detalhada de validação está documentada em [Testes](TESTING.md).
 
