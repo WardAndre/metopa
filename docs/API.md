@@ -8,7 +8,9 @@ Este documento descreve os contratos implementados no backend. Os exemplos utili
 
 A API constitui a fronteira de integração entre o backend e o [Metopa Frontend](https://github.com/WardAndre/metopa-frontend), desenvolvido em um repositório independente.
 
-A referência de integração publicada é `backend-mvp-v0.1.1` (commit `2c9134e`), que consolidou a correção das respostas HTTP de segurança. A branch `fix/password-encoding`, validada localmente com 522 testes em 21 de dezembro de 2026, corrige a incompatibilidade entre a política de senhas do cadastro e o encoder original, sem alterar os endpoints ou os contratos HTTP existentes. A referência `backend-mvp-v0.1.2` será publicada após a integração protegida e validação pós-merge.
+A referência de integração publicada é `backend-mvp-v0.1.2` (commit `61c312a`, PR #42), consolidada em 22 de dezembro de 2026 com 522 testes aprovados. Essa versão corrige a incompatibilidade entre a política de senhas do cadastro e o encoder original, mantendo os endpoints e os contratos HTTP existentes. As referências históricas `backend-mvp-v0.1.0` e `backend-mvp-v0.1.1` permanecem preservadas.
+
+A branch `fix/session-cookie-samesite` estabelece explicitamente a política `SameSite=Lax` para o cookie de sessão `JSESSIONID`, sem alterar endpoints, payloads, status HTTP, exigências de CSRF ou regras de autorização. A validação local de 25 de dezembro de 2026 totalizou 524 testes aprovados. O comportamento também foi confirmado no JAR executável através de requisições HTTP reais e na integração com o frontend (commit `04a9398`, PR #11). A publicação de `backend-mvp-v0.1.3` permanece planejada para após a integração protegida e validação pós-merge.
 
 A reconciliação de arquivos órfãos é uma operação de manutenção executada por linha de comando (CLI), com o profile `reconciliation`. Não há endpoint HTTP para essa operação. As instruções de execução estão no [README](../README.md).
 
@@ -58,6 +60,36 @@ As contas possuem os papéis:
 As operações de moderação administrativa exigem a autoridade `ROLE_ADMIN`.
 
 O registro público de usuários não concede privilégios administrativos.
+
+### Cookie de sessão
+
+A política do cookie `JSESSIONID` é declarada explicitamente na configuração principal do backend:
+
+```properties
+server.servlet.session.cookie.same-site=lax
+```
+
+Na emissão de uma nova sessão e na rotação do identificador durante a autenticação, o header HTTP observado no ambiente local possui os seguintes atributos:
+
+```http
+Set-Cookie: JSESSIONID=[REDACTED]; Path=/; HttpOnly; SameSite=Lax
+```
+
+| Atributo | Contrato observado no ambiente local |
+|----------|-------------------------------------|
+| `JSESSIONID` | Identificador opaco da sessão HTTP |
+| `Path=/` | Caminho do cookie |
+| `HttpOnly` | Cookie gerenciado pelo cliente HTTP, não acessível via JavaScript do frontend |
+| `SameSite=Lax` | Política de envio de cookies entre sites declarada explicitamente |
+| `Secure` | Não habilitado na configuração HTTP local validada; será avaliado com HTTPS na preparação para deployment |
+
+O valor ilustrativo não representa um identificador de sessão real. O cliente não deve interpretar, expor ou armazenar manualmente o identificador em localStorage, sessionStorage ou outro mecanismo de persistência da aplicação.
+
+A sessão anônima pode ser iniciada ao obter o token CSRF. Não é necessário que toda resposta, incluindo uma consulta anônima a `GET /api/auth/me`, emita um novo cookie. O cliente deve aceitar as atualizações de `Set-Cookie` e preservar o contexto de sessão associado às requisições.
+
+O login válido rotaciona o identificador da sessão iniciada antes da autenticação; o logout válido invalida a sessão autenticada no servidor. A política SameSite complementa, mas não substitui, a proteção CSRF.
+
+O comportamento foi validado com o proxy de desenvolvimento do Vite, em que o navegador acessa a API na mesma origem do frontend. Não se trata de validação de todas as topologias cross-site, nem de uma configuração definitiva de cookies de produção.
 
 ### Proteção CSRF
 
@@ -417,7 +449,9 @@ O cliente não deve assumir que um token obtido em uma sessão permanece válido
 
 Após o login ou logout, um novo token deve ser obtido quando necessário para operações protegidas subsequentes.
 
-A obtenção do token CSRF não autentica o usuário.
+A obtenção do token CSRF não autentica o usuário. Caso uma nova sessão seja estabelecida nessa requisição, o servidor emite `JSESSIONID` com HttpOnly e SameSite=Lax.
+
+O cliente deve manter o cookie associado ao token. A existência de uma sessão anterior pode fazer com que não haja um novo header `Set-Cookie` na resposta.
 
 ### 1.3. Login
 
@@ -456,14 +490,17 @@ O token CSRF deve ser enviado através do header informado por `GET /api/auth/cs
 
 Após autenticação bem-sucedida, o servidor estabelece o contexto de segurança autenticado associado à sessão HTTP identificada pelo cookie `JSESSIONID`.
 
-O identificador da sessão pode ser atualizado durante o login. O cliente deve aceitar os cookies retornados pelo servidor, sem assumir que o identificador anterior permanecerá válido.
+No fluxo de login com uma sessão anônima existente, o identificador da sessão é rotacionado. O cliente deve aceitar o novo cookie retornado pelo servidor, sem reutilizar o identificador anterior.
+
+A rotação mantém os atributos HttpOnly e SameSite=Lax. O acesso a recursos protegidos utilizando o identificador anterior foi rejeitado com `401 Unauthorized` na validação operacional.
 
 As autoridades de acesso utilizadas pelo Spring Security são derivadas do papel associado à conta autenticada.
 
-Resposta de sucesso:
+Resposta de sucesso, com exemplo de cookie após a rotação em ambiente HTTP local:
 
 ```http
 200 OK
+Set-Cookie: JSESSIONID=[REDACTED]; Path=/; HttpOnly; SameSite=Lax
 ```
 
 O sucesso do login não depende de um corpo JSON contendo os dados do usuário.
@@ -551,7 +588,7 @@ Exemplo de resposta para uma consulta sem autenticação:
 
 O cliente deve utilizar esse endpoint para verificar o estado efetivo da autenticação.
 
-A presença de `JSESSIONID` não substitui essa verificação.
+A presença de `JSESSIONID` não substitui essa verificação. Um identificador de sessão anterior à rotação no login ou invalidado após o logout não permite recuperar a autenticação anterior.
 
 ### 1.5. Logout
 
@@ -564,6 +601,8 @@ Encerra a sessão autenticada atual.
 Requer token CSRF válido.
 
 O logout bem-sucedido invalida a sessão atual e encerra o contexto de autenticação.
+
+O cliente não deve exigir a remoção imediata do cookie do armazenamento do navegador como critério de sucesso. A sessão pode estar invalidada no servidor mesmo que um identificador permaneça armazenado. A consulta subsequente ao usuário autenticado verifica o estado efetivo da sessão.
 
 Resposta de sucesso:
 
@@ -618,7 +657,9 @@ Obter token e preservar cookies
         ↓
 POST /api/auth/login
         ↓
-200 OK
+200 OK + rotação do JSESSIONID
+        ↓
+Preservar o novo cookie (HttpOnly; SameSite=Lax)
         ↓
 GET /api/auth/me
         ↓
@@ -632,7 +673,7 @@ Operações autenticadas
         ↓
 POST /api/auth/logout
         ↓
-200 OK
+200 OK + invalidação da sessão no servidor
         ↓
 GET /api/auth/me
         ↓
@@ -641,7 +682,8 @@ GET /api/auth/me
 
 O cliente é responsável por:
 
-- preservar corretamente os cookies de sessão;
+- preservar corretamente os cookies de sessão, aceitando o novo identificador após o login;
+- não utilizar o cookie como substituto da consulta ao estado autenticado;
 - utilizar o formato de requisição esperado por cada endpoint;
 - obter e enviar o token CSRF nas operações protegidas;
 - atualizar o token após mudanças no contexto de autenticação;
@@ -2644,6 +2686,18 @@ A configuração preserva:
 
 A correção não introduz uma autorização pública para `/error` nem uma permissão global para dispatches de erro.
 
+### Política de cookies de sessão e proteção CSRF
+
+A configuração explícita de SameSite utiliza a propriedade nativa do Spring Boot em `src/main/resources/application.properties`. Não exige mudanças em `WebSecurityConfiguration`, nos handlers de segurança, nas regras de acesso ou nos contratos HTTP.
+
+A ausência de um atributo SameSite explícito foi identificada durante a integração do cadastro no frontend, sem evidência de comprometimento da sessão ou bypass de CSRF.
+
+O atributo `SameSite=Lax` foi confirmado juntamente com HttpOnly no cookie emitido antes do login e após a rotação da sessão, sem alteração do modelo de autenticação.
+
+As requisições de alteração de estado continuam exigindo CSRF válido quando protegidas pela configuração. Em particular, login e logout sem CSRF permanecem rejeitados com `403 Forbidden`. O logout rejeitado não invalida uma sessão autenticada existente.
+
+A política explicitada não altera os endpoints públicos, as exigências de autenticação ou as autorizações por papel e propriedade.
+
 ### Ordem de processamento das verificações
 
 As verificações da proteção CSRF, autenticação, autorização e regras de domínio são responsabilidades distintas.
@@ -2870,13 +2924,15 @@ A validação de comprimento do campo `password` deve ser compatível com as uni
 
 O retorno `201 Created` representa a criação da conta, com o UUID no campo `id`. O frontend deve tratar separadamente o fluxo de login, quando aplicável, mantendo a distinção entre erros de validação (`400`), proteção CSRF (`403`) e conflitos de unicidade (`409`).
 
-A implementação de `feature/user-registration` deve utilizar a referência `backend-mvp-v0.1.2` após a publicação dessa tag. A branch de autenticação baseada em sessão já foi integrada no frontend pelo PR #10.
+A branch `feature/session-authentication` foi integrada ao frontend pelo PR #10 (merge commit `492103f`, 267 testes aprovados). A branch `feature/user-registration` foi integrada em 24 de dezembro de 2026 pelo PR #11 (merge commit `04a9398`, 381 testes aprovados em 27 arquivos), utilizando a referência `backend-mvp-v0.1.2` e com CI pré-merge e pós-merge bem-sucedidas.
+
+A mesma revisão do frontend foi utilizada para validar a correção SameSite, sem alterações de código no frontend.
 
 ### Gerenciamento de sessão
 
-A autenticação utiliza o cookie de sessão gerenciado pelo servidor.
+A autenticação utiliza o cookie de sessão gerenciado pelo servidor, com HttpOnly e política explícita SameSite=Lax no ambiente validado.
 
-O cliente deve permitir o gerenciamento apropriado dos cookies HTTP.
+O cliente deve permitir o gerenciamento apropriado dos cookies HTTP e aceitar as alterações do identificador de sessão emitidas pelo servidor.
 
 O cookie de sessão não deve ser tratado como um token de autenticação a ser extraído e armazenado manualmente pela aplicação frontend.
 
@@ -2885,6 +2941,12 @@ A identidade autenticada deve ser consultada através de:
 ```http
 GET /api/auth/me
 ```
+
+Na integração local, o proxy do Vite disponibiliza as requisições `/api` na origem `http://localhost:5173`, encaminhando-as ao backend. O navegador gerencia o cookie, e o frontend mantém a infraestrutura de sessão e CSRF existente. A política SameSite não exige a leitura do identificador de sessão pelo código JavaScript, nem a introdução de um token de autenticação alternativo.
+
+A persistência da autenticação após recarregamento deve ser confirmada por `GET /api/auth/me`. O logout bem-sucedido encerra a autenticação no servidor; após recarregar, o cliente deve permanecer desautenticado enquanto não houver novo login.
+
+A configuração de HTTPS, Secure e a política de cookies para uma eventual topologia de implantação diferente serão avaliadas antes de deployment.
 
 ### Gerenciamento de CSRF
 
@@ -2980,6 +3042,27 @@ A validação operacional do JAR em 21 de dezembro de 2026 confirmou, adicionalm
 | Login de conta BCrypt legada com senha correta | `200` | `200` |
 
 As verificações de persistência confirmaram os hashes Argon2id e a preservação integral do hash BCrypt legado após login. Os mecanismos de sessão, CSRF e autorização continuam os mesmos.
+
+A correção da política de cookies de sessão introduziu dois testes em `SessionCookieIntegrationTests`. Os testes falharam antes da alteração especificamente pela ausência de SameSite e passaram após a implementação, verificando tanto a emissão inicial quanto a rotação do identificador durante o login. A suíte completa totalizou 524 testes aprovados em 25 de dezembro de 2026.
+
+A validação operacional com o JAR executável, banco `metopa_test` e storage temporário confirmou:
+
+| Cenário | Resultado observado |
+|---------|--------------------|
+| Consulta anônima a `GET /api/auth/me` | `401 Unauthorized` |
+| Login sem CSRF | `403 Forbidden` |
+| Obtenção de CSRF | `200 OK`, `JSESSIONID` com HttpOnly e SameSite=Lax |
+| Cadastro com CSRF | `201 Created` |
+| Login com credenciais e CSRF válidos | `200 OK`, rotação do cookie e preservação dos atributos |
+| Consulta com a sessão autenticada | `200 OK` |
+| Reutilização do identificador anterior ao login | `401 Unauthorized` |
+| Logout sem CSRF | `403 Forbidden`, autenticação preservada |
+| Logout com CSRF válido | `200 OK` |
+| Consulta após logout e reutilização do identificador invalidado | `401 Unauthorized` |
+
+A integração com o frontend no commit `04a9398` também foi validada pelo Chrome DevTools, utilizando o proxy local do Vite. Foram confirmados a emissão e o armazenamento de `JSESSIONID` com HttpOnly, Path=/ e SameSite=Lax, o cadastro, o login, a rotação com preservação dos atributos, a recuperação da sessão após recarregamento e o logout. O usuário permaneceu desautenticado após recarregar a página depois do logout.
+
+Não foi necessário modificar o frontend, os contratos de cadastro e login, as regras de CSRF ou os contratos de respostas estruturadas. A validação está restrita à integração local atual; não demonstra o comportamento de todas as topologias de implantação cross-site.
 
 A estratégia detalhada de validação está documentada em [Testes](TESTING.md).
 

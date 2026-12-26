@@ -24,19 +24,21 @@ O marco original do backend MVP possui 495 testes automatizados aprovados.
 
 Durante a integração com o frontend, foi identificada uma inconsistência nas respostas HTTP de segurança relacionadas à proteção CSRF. A correção foi integrada à branch `main` em 15 de dezembro de 2026 pelo Pull Request #41, com merge commit `2c9134e`, após aprovação das verificações pré-merge e pós-merge. Esse marco, identificado pela tag anotada `backend-mvp-v0.1.1`, possui 504 testes automatizados aprovados.
 
-Durante a revisão do contrato de cadastro no frontend, foi identificada uma incompatibilidade entre a política de senhas de 12 a 128 caracteres e o limite de 72 bytes do BCrypt. A branch `fix/password-encoding` adota Argon2id para novas senhas, preservando a verificação das credenciais BCrypt existentes, sem redefinição de senhas ou alteração do schema.
+Durante a revisão do contrato de cadastro no frontend, foi identificada uma incompatibilidade entre a política de senhas de 12 a 128 caracteres e o limite de 72 bytes do BCrypt. A correção adota Argon2id para novas senhas, preservando a verificação das credenciais BCrypt existentes, sem redefinição de senhas ou alteração do schema. Foi integrada à `main` em 22 de dezembro de 2026 pelo PR #42 (merge commit `61c312a`), com sucesso nas verificações pré-merge e pós-merge. A tag anotada `backend-mvp-v0.1.2` registra esse marco, com 522 testes automatizados aprovados.
 
-O backend possui **522 testes automatizados aprovados na última validação local**, realizada em 21 de dezembro de 2026 com `./scripts/test-backend.sh`, que executa `./mvnw clean verify` em um ambiente de testes isolado.
+A correção de codificação de senhas também foi validada através de testes de integração com servidor HTTP real, da execução direta do JAR, da inspeção dos hashes no PostgreSQL e de medições locais de latência de autenticação.
 
-A correção de codificação de senhas também foi validada através de testes de integração com servidor HTTP real, da execução direta do JAR, da inspeção dos hashes no PostgreSQL e de medições locais de latência de autenticação. A integração definitiva depende da revisão, do Pull Request, dos checks obrigatórios e da validação pós-merge.
+Durante a validação operacional do cadastro e da autenticação por sessão pelo frontend, foi identificada a ausência do atributo SameSite explícito no header `Set-Cookie` de `JSESSIONID`, sem evidência de comprometimento da sessão ou bypass de CSRF. A branch `fix/session-cookie-samesite` estabelece explicitamente `SameSite=Lax` por meio da configuração nativa do Spring Boot e preserva HttpOnly, a rotação e a invalidação da sessão, a proteção CSRF e as regras de autorização.
 
-As tags `backend-mvp-v0.1.0` e `backend-mvp-v0.1.1` permanecem preservadas. A tag `backend-mvp-v0.1.2` está planejada como nova referência de integração, a ser publicada após a conclusão dessas etapas.
+O backend possui **524 testes automatizados aprovados na última validação local**, realizada em 25 de dezembro de 2026 com `./scripts/test-backend.sh`, que executa `./mvnw clean verify` em um ambiente de testes isolado. A correção também foi confirmada no JAR executável, através de requisições HTTP reais e da integração com o frontend no Chrome DevTools.
+
+As tags `backend-mvp-v0.1.0`, `backend-mvp-v0.1.1` e `backend-mvp-v0.1.2` permanecem preservadas. A tag `backend-mvp-v0.1.3` está planejada como próxima referência de integração, condicionada à revisão documental, ao Pull Request, à aprovação dos checks obrigatórios, ao merge protegido e à validação pós-merge.
 
 O frontend é desenvolvido em um repositório independente:
 
 - [Metopa Frontend](https://github.com/WardAndre/metopa-frontend)
 
-A fundação técnica, a infraestrutura compartilhada de comunicação HTTP e a autenticação baseada em sessão estão implementadas. A branch `feature/session-authentication` foi integrada pelo PR #10 (merge commit `492103f`), com 267 testes aprovados. A implementação de `feature/user-registration` está temporariamente pausada na verificação do contrato de cadastro, aguardando a nova referência de integração do backend.
+A fundação técnica, a infraestrutura compartilhada de comunicação HTTP, a autenticação baseada em sessão e o cadastro de usuários estão implementados. A branch `feature/session-authentication` foi integrada pelo PR #10 (merge commit `492103f`), com 267 testes aprovados. A branch `feature/user-registration` foi integrada em 24 de dezembro de 2026 pelo PR #11 (merge commit `04a9398`), com 381 testes aprovados em 27 arquivos e sucesso nas verificações pré-merge e pós-merge, utilizando `backend-mvp-v0.1.2`. Essa mesma revisão do frontend foi utilizada na validação da política SameSite, sem necessidade de alterações no frontend. A próxima branch planejada é `feature/protected-navigation`, após a consolidação da nova referência do backend.
 
 A suíte de testes do backend cobre regras de domínio, persistência, autenticação, autorização, APIs HTTP, armazenamento de arquivos, transações, concorrência, descoberta pública, moderação administrativa e reconciliação de arquivos órfãos.
 
@@ -145,6 +147,22 @@ O tratamento direto das respostas de acesso negado preserva o status HTTP origin
 
 A correção não modifica os limites entre módulos, as regras de autorização existentes ou o modelo de autenticação baseado em sessão.
 
+### Política de cookies de sessão
+
+A política de cookies de sessão é definida em `src/main/resources/application.properties`:
+
+```properties
+server.servlet.session.cookie.same-site=lax
+```
+
+A propriedade nativa do Spring Boot 4.1.1 configura explicitamente SameSite no cookie de sessão emitido pelo Tomcat embarcado (11.0.24). A configuração mantém o gerenciamento de sessão do Spring Security e não requer filtros adicionais, dependências, mudanças em `WebSecurityConfiguration.java` ou migrations.
+
+Os headers HTTP verificados antes e após o login incluem `HttpOnly`, `Path=/` e `SameSite=Lax`. A rotação da sessão no login e a invalidação no logout foram preservadas. A política complementa, mas não substitui, o mecanismo de proteção CSRF.
+
+A configuração permanece única no recurso principal da aplicação. A configuração específica de testes passou para `src/test/resources/config/application.properties`, de modo que a configuração principal também seja carregada durante os testes sem duplicar a política SameSite.
+
+HTTPS, o atributo Secure e outros requisitos de produção permanecem no escopo da futura preparação para deployment.
+
 ### Codificação de senhas
 
 A configuração do `PasswordEncoder` pertence ao módulo `identity`, na classe `SecurityConfiguration`. A aplicação utiliza `DelegatingPasswordEncoder` com Argon2id como algoritmo padrão para novas credenciais (identificador `argon2`) e BCrypt para a verificação dos hashes legados (identificador `bcrypt`).
@@ -177,6 +195,7 @@ Para informações detalhadas, consulte [Arquitetura](docs/ARCHITECTURE.md).
 - Suporte à política existente de senhas entre 12 e 128 caracteres, incluindo entradas multibyte.
 - Preservação integral da senha, sem trim, normalização ou truncamento.
 - Autenticação baseada em sessão HTTP.
+- Cookie `JSESSIONID` com HttpOnly e política explícita `SameSite=Lax`, preservando a rotação e a invalidação da sessão.
 - Proteção CSRF para operações que alteram estado.
 - Disponibilização do token CSRF por endpoint dedicado.
 - Login, logout e consulta do usuário autenticado.
@@ -530,9 +549,15 @@ O fluxo esperado de autenticação consiste em:
 7. Executar `POST /api/auth/logout` com um token CSRF válido para encerrar a sessão.
 8. Obter um novo token CSRF quando necessário após o logout.
 
-A presença de um cookie `JSESSIONID` não implica que o usuário esteja autenticado.
+Quando uma sessão é criada ou seu identificador é rotacionado, o cookie `JSESSIONID` emitido no ambiente HTTP local possui os seguintes atributos (ordem ilustrativa):
 
-A verificação do estado de autenticação deve utilizar o endpoint `GET /api/auth/me`.
+```http
+Set-Cookie: JSESSIONID=[REDACTED]; Path=/; HttpOnly; SameSite=Lax
+```
+
+A obtenção de um token CSRF pode criar uma sessão anônima. O login válido rotaciona seu identificador, preservando os atributos do cookie. O logout válido invalida a sessão no servidor. A presença de um cookie `JSESSIONID`, inclusive após o logout, não implica que o usuário esteja autenticado.
+
+A verificação do estado de autenticação deve utilizar o endpoint `GET /api/auth/me`. Os atributos do cookie não alteram os requisitos de envio de CSRF nem os contratos HTTP de autenticação e autorização.
 
 ### Respostas HTTP de segurança
 
@@ -825,6 +850,12 @@ Para executar os testes de integração do cadastro e da compatibilidade de aute
 ./scripts/test-backend.sh UserRegistrationIntegrationTests
 ```
 
+Para executar os testes de regressão da política de cookies de sessão:
+
+```bash
+./scripts/test-backend.sh SessionCookieIntegrationTests
+```
+
 Para executar os testes de autorização HTTP:
 
 ```bash
@@ -849,7 +880,11 @@ Para executar apenas um método de teste unitário:
 
 A execução direta de testes de integração pelo Maven ou pela IDE exige configuração explícita do datasource de testes e suas credenciais.
 
-A integração automática com Docker Compose está desabilitada em `src/test/resources/application.properties` para evitar que a conexão do container substitua o datasource de testes.
+A integração automática com Docker Compose está desabilitada em `src/test/resources/config/application.properties` para evitar que a conexão do container substitua o datasource de testes.
+
+A configuração de testes foi movida da raiz dos recursos de testes para o diretório `config/`, mantendo seu conteúdo. Assim, o Spring Boot carrega `src/main/resources/application.properties` e aplica as substituições específicas de testes do diretório `config/` (com maior precedência), evitando o sombreamento da configuração principal por um arquivo de mesmo nome na raiz do classpath de testes.
+
+A propriedade `server.servlet.session.cookie.same-site=lax` permanece definida exclusivamente no arquivo principal. O JAR executável contém os arquivos de configuração da aplicação, mas não inclui o arquivo de configuração de testes.
 
 O script local fornece as credenciais sem armazená-las no código-fonte.
 
@@ -861,10 +896,10 @@ O GitHub Actions utiliza seu próprio banco temporário e não executa o script 
 
 ### Última validação local
 
-Resultado de `./scripts/test-backend.sh` (`./mvnw clean verify`) em **21 de dezembro de 2026**, na branch `fix/password-encoding`:
+Resultado de `./scripts/test-backend.sh` (`./mvnw clean verify`) em **25 de dezembro de 2026**, na branch `fix/session-cookie-samesite`:
 
 ```text
-Tests run: 522
+Tests run: 524
 Failures: 0
 Errors: 0
 Skipped: 0
@@ -878,7 +913,7 @@ A execução confirmou:
 - Aprovação dos testes automatizados.
 - Ausência de falhas e erros.
 - Geração do JAR executável do Spring Boot.
-- Duração total de aproximadamente 2 min 43 s.
+- Duração total de aproximadamente 2 min 26 s.
 
 O artefato gerado está disponível em:
 
@@ -894,6 +929,7 @@ target/metopa-0.0.1-SNAPSHOT.jar
 | 28/11/2026 | Conclusão do escopo funcional do backend MVP | 495 |
 | 14/12/2026 | Correção das respostas HTTP de segurança | 504 |
 | 21/12/2026 | Correção da codificação de senhas com Argon2id | 522 |
+| 25/12/2026 | Política explícita SameSite=Lax para cookies de sessão | 524 |
 
 A implementação da reconciliação introduziu 54 testes adicionais em relação à validação de 21 de novembro de 2026.
 
@@ -901,7 +937,9 @@ A correção das respostas HTTP de segurança introduziu nove novos testes de in
 
 A correção da codificação de senhas introduziu dez testes unitários de configuração do encoder e oito testes de integração de cadastro e autenticação.
 
-A suíte possui 81 testes adicionais em relação à validação de 21 de novembro de 2026.
+A correção da política de cookies de sessão introduziu dois testes de integração com servidor HTTP real.
+
+A suíte possui 83 testes adicionais em relação à validação de 21 de novembro de 2026.
 
 ### Validação das respostas HTTP de segurança
 
@@ -1091,6 +1129,54 @@ Utilizaram-se sessões independentes e execução sequencial. A obtenção do to
 
 Os resultados referem-se à latência HTTP completa do login, incluindo processamento de segurança e acesso ao banco. O P95 é descritivo da pequena amostra local (método nearest-rank). Não se trata de benchmark isolado dos algoritmos, comparação de resistência criptográfica, teste de carga ou garantia de capacidade de produção. Os parâmetros de Argon2id foram mantidos para o escopo atual do MVP; o dimensionamento sob concorrência deverá ser avaliado antes de uma implantação de produção.
 
+### Validação da política de cookies de sessão
+
+A classe `SessionCookieIntegrationTests` utiliza `@SpringBootTest` com servidor HTTP real, em porta aleatória, e verifica diretamente os headers `Set-Cookie`.
+
+Os dois testes verificam a emissão inicial de `JSESSIONID` ao obter CSRF e a preservação de HttpOnly e SameSite=Lax após a rotação do identificador no login. O teste de rotação também confirma a autenticação com a nova sessão e a rejeição do identificador anterior.
+
+Antes da correção, ambos os testes falharam especificamente pela ausência do atributo SameSite (RED). Após a configuração principal e a relocação do arquivo específico de testes, ambos foram aprovados (GREEN).
+
+| Classe | Testes aprovados |
+|--------|------------------|
+| `SessionCookieIntegrationTests` | 2 |
+| `SecurityErrorResponseIntegrationTests` | 9 |
+| `WebSecurityAuthorizationTests` | 6 |
+| Validação completa do backend — 25/12/2026 | 524 |
+
+#### Validação operacional do JAR
+
+O JAR executável foi iniciado em `127.0.0.1:8080`, com banco dedicado `metopa_test` e storage temporário, sem sobrescrever a política SameSite. A inspeção do artefato confirmou a propriedade na configuração principal e a ausência da configuração exclusiva de testes.
+
+A validação HTTP real confirmou:
+
+| Cenário | Resultado |
+|---------|-----------|
+| Consulta anônima ao usuário autenticado | `401 Unauthorized` |
+| Login sem CSRF | `403 Forbidden` |
+| Obtenção de CSRF | `200 OK`, cookie com HttpOnly e SameSite=Lax |
+| Cadastro de usuário | `201 Created` |
+| Login válido com CSRF | `200 OK`, novo identificador, HttpOnly e SameSite=Lax |
+| Consulta com a sessão autenticada | `200 OK` |
+| Consulta com o identificador anterior à rotação | `401 Unauthorized` |
+| Logout sem CSRF | `403 Forbidden`, autenticação preservada |
+| Logout válido | `200 OK` |
+| Consulta após logout ou reutilização do identificador invalidado | `401 Unauthorized` |
+
+#### Validação da integração com o frontend
+
+O frontend foi executado a partir da `main`, no merge commit `04a9398` (PR #11), sem alterações de código, através do proxy de desenvolvimento do Vite em `localhost:5173`. Os cinco cenários foram validados no Chrome em janela anônima, utilizando o mesmo JAR:
+
+1. Sessão anônima: `GET /api/auth/me` retornou 401; a obtenção de CSRF emitiu o cookie com HttpOnly, Path=/ e SameSite=Lax, armazenado pelo navegador.
+2. Cadastro: `POST /api/users` retornou 201, mantendo os atributos do cookie.
+3. Login: autenticação bem-sucedida, rotação do identificador e preservação de HttpOnly e SameSite=Lax.
+4. Recarregamento: autenticação e identificador da sessão preservados.
+5. Logout: sessão invalidada e estado anônimo preservado após recarregar a página.
+
+As duas contas sintéticas utilizadas nas validações HTTP e no navegador foram removidas exclusivamente de `metopa_test`, e o diretório temporário de storage foi removido após a execução.
+
+A validação demonstra a compatibilidade com a integração local atual por proxy do Vite. Não constitui validação de todos os cenários cross-site nem certificação da configuração de produção.
+
 ### Validação operacional da reconciliação
 
 A reconciliação foi validada operacionalmente através de seis cenários executados via Maven:
@@ -1122,6 +1208,7 @@ A suíte de testes cobre:
 - Persistência real no PostgreSQL.
 - Endpoints HTTP e integração com Spring MVC.
 - Autenticação, autorização, sessão e CSRF.
+- Emissão de cookies com HttpOnly e SameSite=Lax, rotação da sessão no login e rejeição do identificador anterior.
 - Codificação Argon2id, parâmetros, salts e verificação de senhas.
 - Cadastro e autenticação com senhas longas ASCII e multibyte, preservação da entrada e dos limites da política.
 - Compatibilidade com hashes BCrypt legados e preservação do hash após o login.
@@ -1176,7 +1263,9 @@ As verificações pré-merge e pós-merge do Pull Request #40 foram concluídas 
 
 As verificações pré-merge e pós-merge do Pull Request #41 foram concluídas com sucesso, consolidando `backend-mvp-v0.1.1`.
 
-A correção da codificação de senhas possui validação local completa (522 testes). Sua consolidação na branch principal e a publicação de `backend-mvp-v0.1.2` dependem da aprovação do Pull Request, dos checks obrigatórios e da validação pós-merge.
+As verificações pré-merge e pós-merge do Pull Request #42 foram concluídas com sucesso, consolidando `backend-mvp-v0.1.2` (522 testes).
+
+A correção da política de cookies de sessão possui validação local completa (524 testes) e validação operacional com o JAR e o frontend. Sua consolidação na branch principal e a publicação de `backend-mvp-v0.1.3` dependem da aprovação do Pull Request, dos checks obrigatórios e da validação pós-merge.
 
 Para informações detalhadas, consulte [Testes](docs/TESTING.md).
 
@@ -1229,6 +1318,8 @@ As principais medidas implementadas incluem:
 
 - Hash de novas senhas com Argon2id, com suporte à verificação dos hashes BCrypt legados através de `DelegatingPasswordEncoder`.
 - Proteção CSRF habilitada.
+- Cookie de sessão com HttpOnly e política explícita SameSite=Lax.
+- Rotação do identificador no login e invalidação da sessão no logout.
 - Validação de autenticação para operações privadas.
 - Autorização baseada na propriedade das obras.
 - Separação entre conteúdo público e conteúdo administrativo.
@@ -1346,6 +1437,16 @@ Na correção das respostas HTTP de segurança não foram introduzidas novas dep
 
 A alteração está restrita ao tratamento das respostas de segurança e às respectivas verificações de regressão.
 
+### Segurança dos cookies de sessão
+
+O cookie `JSESSIONID` possui HttpOnly e a política explícita `SameSite=Lax`, definida na configuração principal do Spring Boot. Os atributos foram confirmados no header HTTP e no armazenamento de cookies do Chrome, tanto na sessão inicial quanto após a autenticação.
+
+A correção preserva a autenticação por sessão, a rotação do identificador no login, a invalidação no logout e todas as exigências de CSRF e autorização. O acesso com o identificador anterior à rotação ou invalidado pelo logout foi rejeitado na validação HTTP real.
+
+A ausência anterior de SameSite explícito foi tratada como uma pendência de configuração, sem evidência de comprometimento da sessão ou bypass de CSRF. A validação não substitui a análise de ameaças e requisitos de segurança de um ambiente de produção.
+
+No ambiente HTTP local, o atributo Secure permanece inalterado. A configuração de HTTPS, Secure e outras políticas de cookies de produção será avaliada na preparação para deployment.
+
 ### Segurança da visibilidade das obras
 
 A restrição de visibilidade não exclui a obra ou seu conteúdo armazenado.
@@ -1418,7 +1519,7 @@ O escopo funcional planejado para o backend MVP está implementado, validado e i
 - [x] Validação pré-merge e pós-merge.
 - [x] Publicação da tag `backend-mvp-v0.1.1`.
 
-#### Codificação de senhas — backend-mvp-v0.1.2 (planejada)
+#### Codificação de senhas — backend-mvp-v0.1.2
 
 - [x] Diagnóstico da incompatibilidade do limite BCrypt de 72 bytes com o contrato de cadastro.
 - [x] Testes de regressão do encoder original e do endpoint de cadastro.
@@ -1429,12 +1530,28 @@ O escopo funcional planejado para o backend MVP está implementado, validado e i
 - [x] Validação completa dos 522 testes automatizados.
 - [x] Validação operacional do JAR e medição local da latência de autenticação.
 - [x] Limpeza dos recursos temporários.
-- [ ] Consolidação da documentação técnica.
+- [x] Consolidação da documentação técnica.
+- [x] Pull Request #42, CI e integração protegida à branch `main`.
+- [x] Validação pós-merge.
+- [x] Publicação da tag `backend-mvp-v0.1.2`.
+
+#### Política de cookies de sessão — backend-mvp-v0.1.3 (planejada)
+
+- [x] Diagnóstico da ausência do atributo SameSite explícito.
+- [x] Testes de regressão com servidor HTTP real (RED).
+- [x] Configuração nativa `server.servlet.session.cookie.same-site=lax` (GREEN).
+- [x] Relocação da configuração específica de testes, sem duplicar a propriedade.
+- [x] Preservação de HttpOnly, rotação e invalidação da sessão, CSRF e autorização.
+- [x] Validação completa dos 524 testes automatizados.
+- [x] Validação operacional do JAR e requisições HTTP reais.
+- [x] Validação integrada com o frontend pelo Chrome DevTools.
+- [x] Limpeza dos recursos temporários.
+- [ ] Revisão final consolidada da documentação técnica.
 - [ ] Pull Request, CI e integração protegida à branch `main`.
 - [ ] Validação pós-merge.
-- [ ] Publicação da tag `backend-mvp-v0.1.2`.
+- [ ] Publicação da tag `backend-mvp-v0.1.3`.
 
-Esses ajustes preservam os marcos históricos `backend-mvp-v0.1.0` e `backend-mvp-v0.1.1`.
+Esses ajustes preservam os marcos históricos `backend-mvp-v0.1.0`, `backend-mvp-v0.1.1` e `backend-mvp-v0.1.2`.
 
 ### Frontend
 
@@ -1449,8 +1566,9 @@ Esses ajustes preservam os marcos históricos `backend-mvp-v0.1.0` e `backend-mv
 - [x] Implementação da infraestrutura compartilhada de comunicação HTTP.
 - [x] Implementação da autenticação baseada em sessão.
 - [x] Integração do gerenciamento de tokens CSRF.
-- [x] Implementação dos fluxos de navegação autenticada.
-- [ ] Implementação do cadastro de usuários (aguardando a referência de integração `backend-mvp-v0.1.2`).
+- [x] Implementação dos fluxos de login, logout e recuperação do estado de autenticação.
+- [x] Implementação do cadastro de usuários.
+- [ ] Navegação protegida (`feature/protected-navigation`, após a consolidação de `backend-mvp-v0.1.3`).
 - [ ] Interface de descoberta de obras.
 - [ ] Interface de detalhes e leitura.
 - [ ] Biblioteca pessoal e acompanhamento de leitura.
@@ -1464,7 +1582,9 @@ O merge correspondente está identificado pelo commit `28a8fba` no repositório 
 
 A branch `feature/session-authentication` foi integrada pelo Pull Request #10, com merge commit `492103f` e 267 testes automatizados aprovados.
 
-A branch `feature/user-registration` está na etapa de verificação do contrato de cadastro, aguardando a consolidação da correção de codificação de senhas no backend. A retomada do frontend utilizará `backend-mvp-v0.1.2` como referência de integração após sua publicação.
+A branch `feature/user-registration` foi integrada pelo PR #11 em 24 de dezembro de 2026, com merge commit `04a9398`, 381 testes automatizados aprovados em 27 arquivos e CI pré-merge e pós-merge bem-sucedidas. A referência de integração utilizada foi `backend-mvp-v0.1.2`.
+
+A próxima etapa do módulo M03 — HTTP and Authentication é `feature/protected-navigation`. A retomada do frontend está prevista após a publicação de `backend-mvp-v0.1.3`, que consolidará a correção da política de cookies de sessão.
 
 O planejamento detalhado do frontend está disponível em seu [repositório independente](https://github.com/WardAndre/metopa-frontend).
 
@@ -1539,6 +1659,7 @@ Os marcos consolidados são:
 |-----|--------|-----------|
 | `backend-mvp-v0.1.0` | `4bfc47e` | Conclusão do escopo funcional do backend MVP (495 testes) |
 | `backend-mvp-v0.1.1` | `2c9134e` | Correção das respostas HTTP de segurança e referência de integração (504 testes) |
+| `backend-mvp-v0.1.2` | `61c312a` | Codificação de senhas com Argon2id e compatibilidade BCrypt legada (522 testes) |
 
 A tag `backend-mvp-v0.1.0` foi criada em 29 de novembro de 2026, após a integração e validação do Pull Request #40.
 
@@ -1552,9 +1673,11 @@ Ela representa o backend com:
 - Integração contínua operacional.
 - Branch principal protegida.
 
-A tag `backend-mvp-v0.1.1` foi criada em 15 de dezembro de 2026, após integração e validação do Pull Request #41. A correção de codificação de senhas está sendo concluída na branch `fix/password-encoding`, com 522 testes aprovados localmente. A tag `backend-mvp-v0.1.2` será criada somente após a aprovação do Pull Request, integração à `main` e validação pós-merge; ainda não constitui uma referência publicada.
+A tag `backend-mvp-v0.1.1` foi criada em 15 de dezembro de 2026, após integração e validação do Pull Request #41. A tag `backend-mvp-v0.1.2` foi criada e publicada em 22 de dezembro de 2026, após a integração e validação do Pull Request #42, com 522 testes aprovados.
 
-As correções posteriores devem preservar as duas referências históricas já publicadas.
+A correção da política de cookies de sessão está sendo concluída na branch `fix/session-cookie-samesite`, com 524 testes aprovados localmente e integração operacional validada. A tag `backend-mvp-v0.1.3` será criada somente após a aprovação do Pull Request, integração à `main` e validação pós-merge; ainda não constitui uma referência publicada.
+
+As correções posteriores devem preservar as três referências históricas já publicadas.
 
 Novos marcos de integração serão estabelecidos após a conclusão das respectivas alterações, aprovação do CI, integração à branch `main` e validação pós-merge.
 
