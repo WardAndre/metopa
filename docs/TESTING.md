@@ -11,7 +11,7 @@ O projeto utiliza Java 25, Spring Boot 4.1.1, Spring Modulith 2.1.1, Spring Secu
 A última execução local completa da suíte apresentou:
 
 ```text
-Tests run: 524
+Tests run: 530
 Failures: 0
 Errors: 0
 Skipped: 0
@@ -19,10 +19,10 @@ Skipped: 0
 BUILD SUCCESS
 ```
 
-A execução foi realizada em **25 de dezembro de 2026**, durante o desenvolvimento da branch:
+A execução foi realizada em **26 de dezembro de 2026**, durante o desenvolvimento da branch:
 
 ```text
-fix/session-cookie-samesite
+feature/current-user-roles
 ```
 
 Comando utilizado:
@@ -33,7 +33,7 @@ Comando utilizado:
 
 O script recriou o banco `metopa_test` e executou `./mvnw clean verify`.
 
-O tempo total registrado foi de aproximadamente 2 minutos e 26 segundos.
+O tempo total registrado foi de aproximadamente 2 minutos e 06 segundos.
 
 O Maven também concluiu a geração e o reempacotamento do artefato executável:
 
@@ -41,11 +41,11 @@ O Maven também concluiu a geração e o reempacotamento do artefato executável
 target/metopa-0.0.1-SNAPSHOT.jar
 ```
 
-A correção da política de cookies de sessão acrescentou dois testes de integração com servidor HTTP real à baseline de 522 testes. Os testes verificam a emissão inicial do cookie `JSESSIONID` com `HttpOnly` e `SameSite=Lax`, a rotação do identificador após login e a invalidação do identificador anterior para acesso autenticado.
+A extensão da consulta do usuário autenticado acrescentou seis testes em `CurrentUserRolesIntegrationTests` à baseline de 524 testes. A resposta de `GET /api/auth/me` preserva `username` e apresenta `roles`, uma lista determinística de papéis públicos derivados das autoridades efetivas da autenticação atual.
 
-A configuração foi validada no JAR executável, em requisições HTTP reais e na integração com o frontend em janela anônima do Chrome. A validação operacional confirmou autenticação, cadastro, CSRF, rotação, persistência e encerramento da sessão, sem alterações no código de segurança ou no frontend.
+Os novos testes verificam a resposta anônima, os papéis das contas USER e ADMIN, a ordem e ausência de duplicatas, a exclusão de autoridades não reconhecidas e a ausência de inferência de papéis não concedidos. A validação operacional do JAR confirmou o contrato HTTP, a autorização administrativa e o ciclo de sessão de duas contas independentes, preservando HttpOnly, SameSite=Lax, rotação, CSRF e logout.
 
-As verificações locais e operacionais estão concluídas. A integração protegida à `main`, a CI pré-merge e pós-merge e a publicação da nova referência `backend-mvp-v0.1.3` permanecem sujeitas às etapas de integração. A última referência publicada continua sendo `backend-mvp-v0.1.2`.
+A implementação e os testes estão registrados no commit `da2674e`. A revisão documental, a integração protegida à `main`, os checks pré-merge e pós-merge e a publicação de `backend-mvp-v0.1.4` são etapas posteriores à validação local. A última referência publicada é `backend-mvp-v0.1.3`, consolidada pelo PR #43 em 26/12/2026.
 
 ### Referência histórica do backend MVP
 
@@ -87,7 +87,18 @@ A terceira referência foi publicada em 22 de dezembro de 2026, após a correç�
 | CI pré-merge | Aprovado |
 | CI pós-merge | Aprovado |
 
-As três referências permanecem preservadas. A branch `fix/session-cookie-samesite` parte de `61c312a` e possui 524 testes aprovados localmente. A tag `backend-mvp-v0.1.3` será estabelecida somente após a integração protegida e a validação pós-merge.
+A quarta referência foi publicada em 26 de dezembro de 2026, após a correção da política de cookies de sessão:
+
+| Informação | Valor |
+|------------|-------|
+| Tag | `backend-mvp-v0.1.3` |
+| Commit de referência | `0f14fdf` |
+| Pull Request | #43 |
+| Testes aprovados | 524 |
+| CI pré-merge | Aprovado |
+| CI pós-merge | Aprovado |
+
+As quatro referências permanecem preservadas. A branch `feature/current-user-roles` parte de `0f14fdf`, com 530 testes aprovados localmente. A tag `backend-mvp-v0.1.4` está planejada para após a integração protegida e a validação pós-merge.
 
 ### Histórico de validações
 
@@ -101,6 +112,7 @@ As três referências permanecem preservadas. A branch `fix/session-cookie-sames
 | 14/12/2026 | 504 | Correção das respostas HTTP de segurança e testes com servidor HTTP real |
 | 21/12/2026 | 522 | Argon2id, política de senhas, cadastro, autenticação e compatibilidade BCrypt |
 | 25/12/2026 | 524 | Política explícita de cookies de sessão, HttpOnly, rotação e validação com servidor HTTP real |
+| 26/12/2026 | 530 | Papéis efetivos na consulta do usuário autenticado, regressão de autorização e validação operacional |
 
 O histórico representa as validações completas registradas durante o desenvolvimento.
 
@@ -115,6 +127,8 @@ Os seis testes existentes de `WebSecurityAuthorizationTests` também foram revis
 A evolução de 504 para 522 testes acrescentou dez testes de configuração de codificação de senhas e oito testes de integração do cadastro e autenticação.
 
 A evolução de 522 para 524 testes acrescentou dois testes de integração em `SessionCookieIntegrationTests`. Os testes de respostas de segurança e autorização existentes permanecem na suíte.
+
+A evolução de 524 para 530 testes acrescentou seis testes em `CurrentUserRolesIntegrationTests`. A extensão é aditiva e não altera a quantidade de testes das classes existentes.
 
 A quantidade de testes não representa, isoladamente, uma medida de qualidade ou cobertura percentual.
 
@@ -230,6 +244,19 @@ A correção da política de cookies de sessão ampliou a cobertura para:
 - acesso autenticado com a nova sessão;
 - rejeição do identificador de sessão anterior.
 
+A extensão da consulta do usuário autenticado ampliou a cobertura para:
+
+- manutenção de HTTP 401 e ausência de campos de usuário autenticado quando não há autenticação;
+- preservação de `username`;
+- representação de `ROLE_USER` como `USER` e de `ROLE_ADMIN` como `ADMIN`;
+- papéis efetivos de usuários regulares e administradores;
+- ordenação determinística dos papéis públicos e eliminação de duplicatas;
+- exclusão de autoridades desconhecidas;
+- retorno de array vazio quando nenhuma autoridade reconhecida está presente;
+- ausência de inferência de `USER` a partir de uma autoridade administrativa isolada.
+
+Os cenários complementares de autorização administrativa e de sessão permanecem cobertos pelos testes existentes e pela validação operacional do JAR.
+
 A suíte também mantém a cobertura de consistência transacional das capas, incluindo compensação após rollback, limpeza após commit e operações concorrentes.
 
 A migration V10 introduziu foreign keys entre `work` e as tabelas `installment`, `library_entry` e `reading_progress`.
@@ -243,7 +270,7 @@ Como consequência, quatro classes de testes de repositório foram ajustadas par
 
 As migrations V11–V18 acrescentaram a persistência e as restrições relacionadas à moderação, aos papéis de acesso e à visibilidade das obras.
 
-A reconciliação de arquivos órfãos, a correção das respostas de segurança, a correção da codificação de senhas e a configuração da política de cookies de sessão não exigiram novas migrations.
+A reconciliação de arquivos órfãos, a correção das respostas de segurança, a correção da codificação de senhas, a configuração da política de cookies de sessão e a extensão da representação dos papéis efetivos não exigiram novas migrations. O schema permanece na versão V18.
 
 **O objetivo principal da estratégia de testes é verificar comportamentos relevantes, regras de negócio, contratos e possíveis regressões, e não simplesmente aumentar a quantidade de testes.**
 
@@ -256,6 +283,7 @@ A estratégia de testes busca:
 - garantir a integridade dos dados;
 - validar contratos HTTP;
 - verificar autenticação e autorização;
+- verificar a representação dos papéis efetivos no contrato de identidade;
 - preservar a proteção CSRF;
 - distinguir corretamente falhas de autenticação e autorização;
 - validar respostas de segurança observadas pelo cliente;
@@ -556,6 +584,16 @@ A política complementa a proteção CSRF existente. Não modifica as regras de 
 
 A validação automatizada do header não equivale a um teste de comportamento de cookies em contextos cross-site de um navegador. A validação operacional adicional com o frontend é descrita na seção 4.10.
 
+#### Papéis efetivos do usuário autenticado
+
+`CurrentUserRolesIntegrationTests` utiliza `@SpringBootTest` e `@AutoConfigureMockMvc`. A classe exercita a consulta `GET /api/auth/me` com a configuração de segurança da aplicação, incluindo autenticação de contas persistidas e cenários sintéticos de autoridades.
+
+As asserções verificam HTTP 401 para acesso anônimo e HTTP 200, username e lista exata de papéis para autenticações válidas. As autoridades reconhecidas são exclusivamente `ROLE_USER` e `ROLE_ADMIN`, e os valores públicos são `USER` e `ADMIN`, nessa ordem quando ambos estão presentes.
+
+Os cenários sintéticos isolam a representação das autoridades efetivas. Eles não introduzem papéis persistidos adicionais, alterações nas regras de acesso ou elevação de privilégios pela API.
+
+A execução com MockMvc não é uma conexão HTTP real com o Tomcat. A validação operacional complementar, descrita na seção 4.11, verifica o contrato através do JAR executável e os mecanismos de segurança dependentes da sessão HTTP.
+
 #### Remoção de capas
 
 Endpoint:
@@ -819,7 +857,7 @@ Executar `verify` não significa automaticamente que exista uma suíte separada 
 Última validação local:
 
 ```text
-Tests run: 524, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 530, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
@@ -940,7 +978,7 @@ Validação registrada durante a correção:
 | `WebSecurityAuthorizationTests` | 6 |
 | `SecurityErrorResponseIntegrationTests` | 9 |
 
-Esses quinze testes integraram a validação da correção das respostas de segurança (504 testes) e permanecem na suíte atual de 524 testes.
+Esses quinze testes integraram a validação da correção das respostas de segurança (504 testes) e permanecem na suíte atual de 530 testes.
 
 A validação direcionada da correção de codificação de senhas confirmou:
 
@@ -970,7 +1008,28 @@ A validação direcionada da correção em 25/12/2026 confirmou:
 | `WebSecurityAuthorizationTests` | 6 |
 | Total direcionado | 17 |
 
-Somente os dois testes de `SessionCookieIntegrationTests` são novos. Os demais já pertenciam à baseline de 522 testes.
+Somente os dois testes de `SessionCookieIntegrationTests` eram novos nessa correção. Os demais já pertenciam à baseline de 522 testes.
+
+Papéis efetivos no usuário autenticado:
+
+```bash
+./scripts/test-backend.sh CurrentUserRolesIntegrationTests
+```
+
+A execução direcionada de 26/12/2026 aprovou os seis testes da nova classe. Também foram concluídas com sucesso as verificações de regressão relacionadas:
+
+| Classe | Testes aprovados na classe, quando registrados |
+|--------|-----------------------------------------------|
+| `CurrentUserRolesIntegrationTests` | 6 |
+| `IdentityUserDetailsServiceTests` | 3 |
+| `AuthenticationIntegrationTests` | 5 |
+| `WebSecurityAuthorizationTests` | 6 |
+| `AdminModerationAuthenticationIntegrationTests` | Execução aprovada |
+| `SecurityErrorResponseIntegrationTests` | 9 |
+| `SessionCookieIntegrationTests` | 2 |
+| `UserRegistrationIntegrationTests` | 8 |
+
+Somente os seis testes de `CurrentUserRolesIntegrationTests` são novos na branch `feature/current-user-roles`. As demais classes pertencem à baseline de 524 testes. O resultado da suíte completa é registrado na seção 5.18.
 
 #### Moderation
 
@@ -1246,7 +1305,9 @@ A correção das respostas de segurança manteve o workflow existente e foi inte
 
 A correção de codificação de senhas manteve o workflow existente e foi integrada pelo PR #42, com CI pré-merge e pós-merge aprovadas, consolidando `backend-mvp-v0.1.2`.
 
-A correção da política de cookies de sessão mantém o mesmo workflow. A aprovação dos 524 testes localmente não antecipa a aprovação dos checks pré-merge e pós-merge da nova branch.
+A correção da política de cookies de sessão manteve o workflow existente e foi integrada pelo PR #43, com CI pré-merge e pós-merge aprovadas, consolidando `backend-mvp-v0.1.3` em 26/12/2026.
+
+A extensão dos papéis efetivos mantém o mesmo workflow. A aprovação dos 530 testes localmente na branch `feature/current-user-roles` não antecipa a aprovação dos checks pré-merge e pós-merge dessa branch.
 
 O sucesso local não substitui a validação na CI.
 
@@ -1718,6 +1779,99 @@ A validação local com proxy não comprova o comportamento de um deployment com
 O servidor HTTP foi encerrado. As duas contas sintéticas, uma utilizada nas requisições HTTP e outra na interface, foram removidas exclusivamente de `metopa_test`, com confirmação de zero registros remanescentes. O diretório temporário de storage estava vazio e sua remoção foi confirmada.
 
 Não foi necessário alterar o banco de desenvolvimento, o código do frontend ou os dados de contas reais.
+
+### 4.11. Validação operacional dos papéis efetivos do usuário autenticado
+
+Em 26/12/2026, após a aprovação dos 530 testes e a geração do JAR executável, a extensão de `GET /api/auth/me` foi validada através de requisições HTTP reais. A implementação e os testes estão registrados no commit `da2674e`.
+
+#### Preparação do ambiente
+
+Foi utilizado o artefato `target/metopa-0.0.1-SNAPSHOT.jar` (aproximadamente 67 MB), iniciado com Java 25, PostgreSQL `metopa_test`, storage temporário isolado e bind em `127.0.0.1:8080`, conforme o procedimento da seção 4.8.
+
+Antes de preparar as contas sintéticas, foi confirmado o nome do banco por meio de `SELECT current_database();`, cujo resultado foi `metopa_test`.
+
+O teste operacional utilizou clientes HTTP independentes, com armazenamento separado dos cookies. Os fluxos de cadastro, login e logout utilizaram a sessão correspondente, o nome do header CSRF fornecido pela API e tokens válidos obtidos antes das operações protegidas.
+
+Não execute a recriação de `metopa_test` enquanto o JAR estiver em execução utilizando esse banco. Não utilize o banco de desenvolvimento para preparar contas administrativas sintéticas.
+
+#### Preparação das contas e validações iniciais
+
+Foram cadastradas duas contas sintéticas exclusivas através de `POST /api/users`. As duas requisições retornaram HTTP 201 e as duas contas foram inicialmente persistidas como USER.
+
+Uma das contas foi promovida diretamente no banco `metopa_test` antes do login administrativo, exclusivamente para preparar o cenário de teste. Essa operação não constitui um recurso de alteração de papéis na API. Não modifica os privilégios concedidos pelo cadastro público.
+
+| Cenário | Resultado observado |
+|---------|---------------------|
+| Consulta anônima a `GET /api/auth/me` | `401 Unauthorized` |
+| Login sem CSRF | `403 Forbidden` |
+| Obtenção de CSRF para cadastro | `200 OK` |
+| Cadastro de cada conta sintética | `201 Created` |
+| Obtenção de CSRF antes do login | `200 OK`; cookie com Path=/, HttpOnly e SameSite=Lax |
+| Login válido de cada conta | `200 OK`; rotação do identificador e preservação dos atributos do cookie |
+| Consulta com o identificador anterior à rotação | `401 Unauthorized` |
+
+A inspeção direta do header retornado por `GET /api/auth/csrf` confirmou, sem registrar o identificador:
+
+```http
+Set-Cookie: JSESSIONID=[REDACTED]; Path=/; HttpOnly; SameSite=Lax
+```
+
+#### Contrato do usuário atual e autorização administrativa
+
+Com a conta regular autenticada, a consulta a `GET /api/auth/me` retornou HTTP 200 com o username correspondente e os papéis efetivos:
+
+```json
+{
+  "username": "reader",
+  "roles": ["USER"]
+}
+```
+
+Com a conta administrativa autenticada, a consulta retornou HTTP 200 com a estrutura:
+
+```json
+{
+  "username": "moderator",
+  "roles": ["USER", "ADMIN"]
+}
+```
+
+Os usernames nos exemplos são ilustrativos; os valores efetivamente recebidos corresponderam às contas sintéticas de cada sessão.
+
+O endpoint administrativo utilizado na validação foi `GET /api/admin/moderation/reports`. A comparação confirmou:
+
+| Cenário | USER | ADMIN |
+|---------|------|-------|
+| Consulta do usuário atual | `200`, roles `["USER"]` | `200`, roles `["USER", "ADMIN"]` |
+| Consulta de denúncias administrativas | `403 Forbidden` | `200 OK` |
+| Nova consulta do usuário atual | `200`, sessão e papéis preservados | `200`, sessão e papéis preservados |
+
+A resposta 403 do usuário regular confirma que a extensão da representação pública não concede autoridade administrativa. A sessão permanece autenticada mesmo após a rejeição do acesso.
+
+As duas sessões foram consultadas de forma independente. Cada cliente manteve o username e a lista de papéis da sua própria autenticação.
+
+#### Logout e invalidação das sessões
+
+O ciclo de logout foi validado para ambas as contas:
+
+| Cenário | Resultado observado |
+|---------|---------------------|
+| Logout sem CSRF | `403 Forbidden` |
+| Consulta após logout rejeitado | `200 OK`; mesma identidade e mesmos papéis |
+| Obtenção de novo token CSRF | `200 OK` |
+| Logout com CSRF válido | `200 OK` |
+| Consulta depois do logout | `401 Unauthorized` |
+| Reutilização do identificador invalidado | `401 Unauthorized` |
+
+O logout do usuário regular não encerrou a sessão administrativa, que continuou retornando HTTP 200 e `["USER", "ADMIN"]` até seu próprio logout.
+
+Todos os cenários da validação operacional passaram. Essa verificação complementa os testes MockMvc e confirma a execução do contrato no artefato empacotado; não representa uma nova validação da interface, de desempenho, de expiração de sessão ou de deployment cross-site.
+
+#### Limpeza e continuidade da integração
+
+As duas contas sintéticas foram removidas de `metopa_test` mediante seleção pelos usernames exatos, confirmando a remoção de dois registros e zero contas remanescentes. O diretório de storage temporário foi verificado vazio. O procedimento não exige alterações no banco de desenvolvimento.
+
+A branch `feature/protected-navigation` do frontend permanece pausada na verificação inicial dos contratos, sem implementação de navegação protegida. A integração real da interface com o contrato estendido será validada após a consolidação da referência `backend-mvp-v0.1.4`.
 
 ## 5. Estratégia de desenvolvimento
 
@@ -2483,7 +2637,70 @@ BUILD SUCCESS
 
 A execução completa confirmou a compatibilidade da nova configuração com os testes existentes. O JAR foi inspecionado e executado, e a validação real de sessão foi aprovada com HTTP direto e com o frontend (seção 4.10).
 
-A correção não introduz dependências, migrations, alterações na codificação de senhas ou modificações nos contratos de segurança existentes. A integração protegida e a publicação de `backend-mvp-v0.1.3` são etapas posteriores à validação local.
+A correção não introduziu dependências, migrations, alterações na codificação de senhas ou modificações nos contratos de segurança existentes. Foi integrada pelo PR #43 (merge commit `0f14fdf`), com CI pré-merge e pós-merge aprovadas e publicação de `backend-mvp-v0.1.3` em 26/12/2026.
+
+### 5.18. Exemplo: extensão dos papéis efetivos do usuário autenticado
+
+A branch `feature/current-user-roles` foi criada a partir de `0f14fdf` após a verificação do contrato de identidade durante o incremento inicial de `feature/protected-navigation` no frontend. A consulta existente retornava somente `username`, embora o Spring Security já mantivesse as autoridades correspondentes aos papéis USER e ADMIN.
+
+A extensão é aditiva: representa um comportamento novo, não uma falha na autorização administrativa existente.
+
+#### RED
+
+Foi criada a classe `CurrentUserRolesIntegrationTests` no pacote `metopa.identity.web`, com seis cenários de integração. A execução inicial em 26/12/2026 confirmou:
+
+```bash
+./scripts/test-backend.sh CurrentUserRolesIntegrationTests
+```
+
+```text
+Tests run: 6, Failures: 5, Errors: 0, Skipped: 0
+BUILD FAILURE
+```
+
+As cinco falhas ocorreram na asserção do campo `$.roles`:
+
+```text
+No value at JSON path "$.roles"
+```
+
+O cenário anônimo já estava aprovado. O resultado confirma a ausência do comportamento esperado, sem indicar falha de inicialização. A execução total durou aproximadamente 50,948 segundos.
+
+#### GREEN
+
+`AuthenticationController` passou a derivar os papéis das autoridades de `Authentication`, reunindo os valores em um conjunto e filtrando a lista explícita `["USER", "ADMIN"]` de acordo com a presença das autoridades correspondentes.
+
+`CurrentUserResponse` foi estendido com `List<String> roles`, preservando `username`. O campo não depende de uma leitura adicional do papel persistido. A representação é determinística, sem duplicatas e sem exposição indiscriminada de autoridades internas.
+
+A configuração de segurança, o mapeamento de autoridades no login, as entidades, as dependências, as migrations e as regras de autorização permanecem inalterados.
+
+```bash
+./scripts/test-backend.sh CurrentUserRolesIntegrationTests
+```
+
+```text
+Tests run: 6, Failures: 0, Errors: 0, Skipped: 0
+BUILD SUCCESS
+```
+
+A execução total GREEN durou aproximadamente 46,536 segundos.
+
+#### Regressão e validação consolidada
+
+As classes relacionadas à identidade, autenticação, autorização administrativa e segurança passaram na validação direcionada descrita na seção 4.4.
+
+```bash
+./scripts/test-backend.sh
+```
+
+```text
+Tests run: 530, Failures: 0, Errors: 0, Skipped: 0
+BUILD SUCCESS
+```
+
+Em 26/12/2026, a execução completa levou aproximadamente 2 minutos e 06 segundos, incluindo o empacotamento do JAR. O commit `da2674e` registra a implementação e seus testes.
+
+A validação operacional confirmou o novo contrato, os acessos USER e ADMIN ao endpoint administrativo, a independência das sessões, CSRF, atributos de cookie e logout, conforme a seção 4.11. A revisão documental e a integração protegida precedem a publicação da nova referência `backend-mvp-v0.1.4`.
 
 ## 6. Cobertura funcional
 
@@ -2509,6 +2726,9 @@ Os testes verificam:
 - rotação do identificador no login e rejeição do identificador anterior;
 - login e logout;
 - consulta do usuário autenticado;
+- preservação de username e representação dos papéis efetivos da sessão;
+- lista de papéis ordenada, sem duplicatas e limitada aos valores públicos reconhecidos;
+- ausência de inferência de papéis não concedidos;
 - credenciais inválidas;
 - papéis `USER` e `ADMIN`;
 - persistência do papel da conta;
@@ -2541,11 +2761,12 @@ SecurityErrorResponseIntegrationTests
 SecurityConfigurationTests
 UserRegistrationIntegrationTests
 SessionCookieIntegrationTests
+CurrentUserRolesIntegrationTests
 ```
 
 O registro regular não deve conceder privilégios administrativos.
 
-Os testes de integração verificam que a configuração de segurança utiliza os papéis persistidos.
+Os testes de integração verificam que a configuração de segurança utiliza os papéis persistidos. `IdentityUserDetailsService` estabelece as autoridades efetivas e o contrato de consulta representa os papéis dessas autoridades. Os testes de representação complementam, sem substituir, os testes de autorização administrativa.
 
 ### 6.2. Catalog
 
@@ -2789,7 +3010,7 @@ Os testes de `LocalBinaryStorageTests` e `StorageOperationGuardIntegrationTests`
 
 Os números das classes referem-se à validação dessa implementação.
 
-Esses testes integravam a suíte histórica de 495 testes e permanecem incluídos na suíte atual de 524 testes.
+Esses testes integravam a suíte histórica de 495 testes e permanecem incluídos na suíte atual de 530 testes.
 
 Não representam uma suíte adicional separada.
 
@@ -2821,9 +3042,9 @@ A consulta:
 GET /api/auth/me
 ```
 
-permite determinar se existe um usuário autenticado.
+permite determinar se existe um usuário autenticado. O contrato estendido preserva o username e retorna os papéis públicos derivados das autoridades efetivas da autenticação atual.
 
-Os testes verificam o estado da autenticação antes e depois de login e logout.
+Os testes verificam o estado da autenticação antes e depois de login e logout, assim como a representação exata dos papéis de usuários regulares e administradores. Requisições anônimas continuam recebendo HTTP 401, e uma autenticação sem autoridades públicas reconhecidas recebe um array vazio.
 
 O cookie de sessão possui política explícita `SameSite=Lax`, declarada na configuração principal da aplicação. Os testes verificam a preservação de `HttpOnly`, a rotação do identificador no login e a impossibilidade de acesso autenticado com o identificador anterior.
 
@@ -2846,6 +3067,8 @@ Os testes verificam que usuários com papel `USER` não podem realizar transiç�
 A existência de sessão autenticada não significa autorização administrativa.
 
 A correção da resposta `403 Forbidden` não altera as regras de acesso existentes.
+
+A extensão do campo `roles` também não altera essas regras. A autorização continua sendo aplicada pelo backend, independentemente da navegação ou da representação dos papéis no frontend. A ausência de um papel na representação pública não deve ser confundida com ausência de autenticação. Para a autorização administrativa, a autoridade exigida permanece `ROLE_ADMIN`.
 
 ### 7.3. CSRF
 
@@ -3163,6 +3386,27 @@ A classe inspeciona atributos reais de `Set-Cookie` sem depender da ordem ou cap
 A validação de rejeição de login e logout sem CSRF, de preservação da sessão após logout rejeitado e de invalidação da sessão após logout válido continua coberta pelos cenários existentes de segurança e pela validação operacional independente.
 
 A inspeção do header comprova a emissão da política pelo servidor embarcado; os testes não simulam as regras de envio cross-site de todos os navegadores. A integração manual através do proxy Vite verifica o ambiente de desenvolvimento real, não certifica a configuração de produção.
+
+### 7.11. Matriz de regressão dos papéis efetivos do usuário autenticado
+
+`CurrentUserRolesIntegrationTests` contém seis testes de integração utilizando MockMvc e a configuração de segurança da aplicação.
+
+| Cenário | Verificações |
+|---------|--------------|
+| Consulta anônima | HTTP 401, sem campos `username` e `roles` de usuário autenticado |
+| Conta USER autenticada | HTTP 200, username correspondente e array `["USER"]` |
+| Conta ADMIN autenticada | HTTP 200, username correspondente e array `["USER", "ADMIN"]` |
+| Autoridades fora de ordem, duplicadas e desconhecidas | HTTP 200 e array `["USER", "ADMIN"]`, em ordem determinística e sem duplicatas |
+| Autenticação contendo apenas `ROLE_ADMIN` | HTTP 200 e array `["ADMIN"]`, sem inferir `USER` |
+| Autenticação contendo somente autoridades não reconhecidas | HTTP 200 e array `[]`, não nulo |
+
+Os cenários com contas persistidas validam o mapeamento efetivo utilizado no login. A preparação de uma conta administrativa ocorre exclusivamente no banco de testes, antes da autenticação. Os demais cenários de projeção de autoridades utilizam autenticações sintéticas, sem modificar o modelo de contas.
+
+Os testes utilizam o contrato exato dos papéis públicos, que não incluem o prefixo `ROLE_`. A projeção deve representar somente as autoridades reconhecidas realmente presentes no objeto `Authentication`.
+
+Os testes de integração não introduzem a expectativa de atualização automática das autoridades de uma sessão após alteração externa do papel no banco. O campo `roles` descreve a autenticação atual, não uma leitura atualizada da persistência a cada requisição.
+
+A cobertura do contrato é complementada pelos testes existentes de autorização e pela validação operacional da seção 4.11, que confirmou HTTP 403 para USER e HTTP 200 para ADMIN no endpoint administrativo, com sessões independentes e preservação da autenticação após a rejeição de acesso.
 
 ## 8. Testes de persistência
 
@@ -4291,6 +4535,8 @@ O GitHub Actions configura seu próprio banco `metopa_ci` por variáveis de ambi
 
 `SecurityErrorResponseIntegrationTests`, `UserRegistrationIntegrationTests` e `SessionCookieIntegrationTests` utilizam servidor HTTP real em porta aleatória.
 
+`CurrentUserRolesIntegrationTests` utiliza MockMvc com o contexto de integração da aplicação. Seus cenários incluem contas persistidas e autenticações sintéticas para validar a representação das autoridades. A validação de conexão HTTP real para a extensão dos papéis foi executada separadamente com o JAR e clientes isolados (seção 4.11).
+
 Isso evita depender de um servidor de desenvolvimento previamente iniciado em `localhost:8080`.
 
 Os cenários devem preparar:
@@ -4754,6 +5000,28 @@ O header pode ser inspecionado com o comando da seção 4.10, que oculta o valor
 
 Não desabilite CSRF nem modifique permissões para corrigir a ausência de SameSite. A ausência de um cookie `Secure` no ambiente HTTP local não deve ser confundida com a ausência de SameSite; a política de produção depende da preparação para deployment com HTTPS.
 
+### 13.15. Papéis ausentes ou inesperados na resposta do usuário atual
+
+A primeira execução dos novos testes identificou a ausência do campo `roles` com a mensagem `No value at JSON path "$.roles"`. Após a extensão do contrato, a validação direcionada é:
+
+```bash
+./scripts/test-backend.sh CurrentUserRolesIntegrationTests
+```
+
+Verifique:
+
+- a versão do backend e o artefato efetivamente executado;
+- a presença dos campos `username` e `roles` no DTO `CurrentUserResponse`;
+- o objeto `Authentication` recebido pelo controller e as autoridades efetivas;
+- o carregamento das autoridades por `IdentityUserDetailsService`;
+- a lista explícita de papéis públicos, a correspondência com `ROLE_USER` e `ROLE_ADMIN`, a ordem e a ausência de duplicatas;
+- a diferença entre uma resposta HTTP 401 sem usuário autenticado e HTTP 200 com array vazio;
+- a configuração de autorização administrativa e o estado da sessão atual.
+
+Se o papel persistido for alterado externamente durante uma investigação em ambiente de teste, a sessão já autenticada não recebe necessariamente novas autoridades. Prepare a conta antes do login e utilize um novo contexto autenticado para testar o papel esperado.
+
+Não acrescente papéis fictícios à resposta, não infira `USER` a partir de uma autoridade administrativa isolada e não flexibilize as regras de autorização para resolver divergências na representação. Uma resposta HTTP 403 de um endpoint administrativo deve ser investigada separadamente do estado da sessão.
+
 ## 14. Critérios de conclusão de uma alteração
 
 Antes de concluir uma feature ou correção no backend, recomenda-se verificar:
@@ -4765,6 +5033,7 @@ Antes de concluir uma feature ou correção no backend, recomenda-se verificar:
 - [ ] Testes relacionados aprovados.
 - [ ] Cenários de erro considerados.
 - [ ] Autenticação e autorização verificadas.
+- [ ] Representação dos papéis efetivos e preservação das regras de autorização verificadas quando aplicável.
 - [ ] Política de senha e compatibilidade de credenciais legadas verificadas quando aplicável.
 - [ ] CSRF considerado nas operações de escrita.
 - [ ] Atributos dos cookies, rotação e invalidação de sessão verificados quando aplicável.
@@ -4887,7 +5156,7 @@ A branch `fix/password-encoding` adota Argon2id para novas senhas e mantém a ve
 
 A correção foi integrada pelo PR #42, merge commit `61c312a`, com CI pré-merge e pós-merge aprovadas. A tag `backend-mvp-v0.1.2` foi publicada em 22/12/2026 e os marcos anteriores permanecem preservados.
 
-### Correção da política de cookies de sessão — validada localmente
+### Correção da política de cookies de sessão — integrada
 
 A branch `fix/session-cookie-samesite` explicita `SameSite=Lax` para `JSESSIONID` através da configuração nativa do Spring Boot, sem modificar o fluxo de autenticação.
 
@@ -4902,7 +5171,25 @@ A validação inclui:
 - integração operacional do frontend em janela anônima do Chrome;
 - remoção das contas sintéticas e dos recursos temporários.
 
-As referências históricas `backend-mvp-v0.1.0`, `backend-mvp-v0.1.1` e `backend-mvp-v0.1.2` permanecem preservadas. A publicação de `backend-mvp-v0.1.3` depende da integração protegida e da validação pós-merge.
+A correção foi integrada em 26/12/2026 pelo PR #43, merge commit `0f14fdf`, com CI pré-merge e pós-merge aprovadas. A tag `backend-mvp-v0.1.3` foi publicada na mesma data.
+
+### Extensão dos papéis efetivos do usuário autenticado — validada localmente
+
+A branch `feature/current-user-roles` estende o contrato de `GET /api/auth/me`, preservando username e retornando os papéis efetivos da autenticação atual. A validação inclui:
+
+- seis novos testes de integração com MockMvc, com reprodução RED e confirmação GREEN;
+- preservação de HTTP 401 para consultas anônimas;
+- representação de papéis USER e ADMIN, ordem determinística, ausência de duplicatas e filtragem de autoridades desconhecidas;
+- regressão de autenticação, autorização administrativa, CSRF, cookies, cadastro e respostas de segurança;
+- suíte completa de 530 testes aprovados;
+- empacotamento e validação operacional do JAR através de requisições HTTP reais;
+- confirmação de HTTP 403 para USER e HTTP 200 para ADMIN no endpoint administrativo;
+- independência das sessões, preservação após logout rejeitado e invalidação após logout válido;
+- remoção das contas sintéticas e verificação do storage temporário vazio.
+
+O commit `da2674e` registra a implementação e os testes. Não foram introduzidas dependências, migrations ou mudanças nas regras existentes de segurança.
+
+As referências históricas `backend-mvp-v0.1.0`, `backend-mvp-v0.1.1`, `backend-mvp-v0.1.2` e `backend-mvp-v0.1.3` permanecem preservadas. A publicação de `backend-mvp-v0.1.4` depende da revisão documental, integração protegida e validação pós-merge.
 
 ### Integração com o frontend
 
@@ -4934,7 +5221,9 @@ A branch `feature/user-registration` foi integrada em 24/12/2026 pelo PR #11, ut
 
 Durante a integração real foi identificada a falta de SameSite explícito no cookie de sessão. A correção foi validada com a mesma versão do frontend, sem alterações na interface, conforme a seção 4.10.
 
-A próxima branch do frontend será `feature/protected-navigation`, quarta branch do M03 — HTTP and Authentication, após a conclusão da integração protegida de `fix/session-cookie-samesite` e a publicação da nova referência de backend.
+A branch `feature/protected-navigation`, quarta branch do M03 — HTTP and Authentication, foi iniciada em 26/12/2026 a partir de `04a9398`, utilizando inicialmente `backend-mvp-v0.1.3`. Durante a verificação dos contratos, foi identificada a necessidade da extensão independente `feature/current-user-roles` para disponibilizar os papéis efetivos da sessão.
+
+A branch do frontend permanece pausada no incremento inicial, sem alterações de implementação. A retomada utilizará `backend-mvp-v0.1.4` após sua publicação para implementar e validar proteção de rotas autenticadas, navegação administrativa, destinos internos seguros após login e feedback de acesso negado. Não houve nova validação operacional da interface com o campo `roles` nesta etapa do backend.
 
 Os testes de autenticação do frontend consideram os contratos estabelecidos pelo backend, especialmente:
 
@@ -4952,6 +5241,8 @@ Os testes de autenticação do frontend consideram os contratos estabelecidos pe
 O contrato validado para cadastro considera a política de 12 a 128 unidades de código UTF-16, a preservação integral da senha, o envio de JSON e CSRF válido, a resposta 201 com o identificador da conta e os erros de validação, segurança e unicidade. O limite legado de 72 bytes não deve ser introduzido no frontend.
 
 As suítes de backend e frontend possuem responsabilidades complementares.
+
+Os futuros testes de navegação protegida deverão consumir a representação de papéis retornada pelo backend sem considerar a interface como mecanismo de autorização efetiva. Devem considerar o estado anônimo, usuários regulares, administradores e respostas de acesso negado; essa cobertura do frontend ainda não faz parte da validação concluída.
 
 Os testes de frontend não substituem os testes da cadeia de segurança do backend.
 

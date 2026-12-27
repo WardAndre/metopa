@@ -8,9 +8,13 @@ Este documento descreve os contratos implementados no backend. Os exemplos utili
 
 A API constitui a fronteira de integração entre o backend e o [Metopa Frontend](https://github.com/WardAndre/metopa-frontend), desenvolvido em um repositório independente.
 
-A referência de integração publicada é `backend-mvp-v0.1.2` (commit `61c312a`, PR #42), consolidada em 22 de dezembro de 2026 com 522 testes aprovados. Essa versão corrige a incompatibilidade entre a política de senhas do cadastro e o encoder original, mantendo os endpoints e os contratos HTTP existentes. As referências históricas `backend-mvp-v0.1.0` e `backend-mvp-v0.1.1` permanecem preservadas.
+A referência de integração `backend-mvp-v0.1.2` (commit `61c312a`, PR #42), consolidada em 22 de dezembro de 2026 com 522 testes aprovados, corrige a incompatibilidade entre a política de senhas do cadastro e o encoder original, mantendo os endpoints e os contratos HTTP então existentes.
 
-A branch `fix/session-cookie-samesite` estabelece explicitamente a política `SameSite=Lax` para o cookie de sessão `JSESSIONID`, sem alterar endpoints, payloads, status HTTP, exigências de CSRF ou regras de autorização. A validação local de 25 de dezembro de 2026 totalizou 524 testes aprovados. O comportamento também foi confirmado no JAR executável através de requisições HTTP reais e na integração com o frontend (commit `04a9398`, PR #11). A publicação de `backend-mvp-v0.1.3` permanece planejada para após a integração protegida e validação pós-merge.
+A última referência de integração publicada é `backend-mvp-v0.1.3` (commit `0f14fdf`, PR #43), consolidada em 26 de dezembro de 2026 após a aprovação da CI pré-merge e pós-merge, com 524 testes aprovados. Essa versão estabelece explicitamente `SameSite=Lax` para `JSESSIONID`, sem alterar endpoints, payloads, status HTTP, exigências de CSRF ou regras de autorização. O comportamento foi confirmado no JAR executável e na integração com o frontend (commit `04a9398`, PR #11).
+
+A branch `feature/current-user-roles`, criada a partir dessa referência, estende de forma aditiva o contrato de `GET /api/auth/me`: a resposta autenticada mantém `username` e acrescenta o campo `roles`, representando os papéis efetivos da autenticação atual. Em 26 de dezembro de 2026, a validação local confirmou 530 testes aprovados e a validação operacional do JAR confirmou o contrato com contas USER e ADMIN e a autorização de um endpoint administrativo real. O commit de implementação e testes é `da2674e`.
+
+Este documento já descreve o contrato estendido implementado nessa branch. A publicação de `backend-mvp-v0.1.4` permanece planejada para após a integração protegida e validação pós-merge. As referências históricas `backend-mvp-v0.1.0`, `backend-mvp-v0.1.1`, `backend-mvp-v0.1.2` e `backend-mvp-v0.1.3` permanecem preservadas.
 
 A reconciliação de arquivos órfãos é uma operação de manutenção executada por linha de comando (CLI), com o profile `reconciliation`. Não há endpoint HTTP para essa operação. As instruções de execução estão no [README](../README.md).
 
@@ -52,14 +56,16 @@ GET /api/auth/me
 
 As contas possuem os papéis:
 
-| Papel | Responsabilidade |
-|-------|------------------|
-| `USER` | Operações regulares de criadores e leitores |
-| `ADMIN` | Operações regulares e administração da moderação |
+| Papel persistido | Autoridades efetivas estabelecidas na autenticação |
+|-----------------|---------------------------------------------------|
+| `USER` | `ROLE_USER` |
+| `ADMIN` | `ROLE_USER` e `ROLE_ADMIN` |
 
-As operações de moderação administrativa exigem a autoridade `ROLE_ADMIN`.
+As operações de moderação administrativa exigem a autoridade `ROLE_ADMIN`. O registro público de usuários não concede privilégios administrativos.
 
-O registro público de usuários não concede privilégios administrativos.
+O campo `roles` retornado em `GET /api/auth/me` representa os papéis públicos derivados das autoridades efetivas da autenticação atual. Os valores públicos são `USER` e `ADMIN`, sem o prefixo interno `ROLE_`. Uma conta administrativa autenticada normalmente apresenta ambos os papéis.
+
+Para a representação completa da resposta, consulte [Consultar usuário autenticado](#14-consultar-usuário-autenticado). O backend permanece responsável por aplicar as regras de autorização, independentemente das decisões de navegação da interface.
 
 ### Cookie de sessão
 
@@ -494,7 +500,7 @@ No fluxo de login com uma sessão anônima existente, o identificador da sessão
 
 A rotação mantém os atributos HttpOnly e SameSite=Lax. O acesso a recursos protegidos utilizando o identificador anterior foi rejeitado com `401 Unauthorized` na validação operacional.
 
-As autoridades de acesso utilizadas pelo Spring Security são derivadas do papel associado à conta autenticada.
+As autoridades de acesso utilizadas pelo Spring Security são derivadas do papel associado à conta autenticada. O login não retorna os papéis no corpo da resposta; o cliente consulta a representação da autenticação atual em `GET /api/auth/me`.
 
 Resposta de sucesso, com exemplo de cookie após a rotação em ambiente HTTP local:
 
@@ -554,29 +560,71 @@ GET /api/auth/me
 
 Requer sessão autenticada.
 
-Permite consultar a identidade associada à sessão atual.
+Permite consultar a identidade e os papéis efetivos associados à autenticação atual. O endpoint é de leitura e não requer corpo de requisição, parâmetros de consulta ou token CSRF.
 
-Resposta de sucesso:
+#### Resposta de sucesso
 
 ```http
 200 OK
+Content-Type: application/json
 ```
 
-Exemplo:
+Exemplo para uma conta regular:
 
 ```json
 {
-  "username": "reader"
+  "username": "reader",
+  "roles": ["USER"]
 }
 ```
 
-Possível resposta:
+Exemplo para uma conta administrativa:
 
-```text
-401 → usuário não autenticado
+```json
+{
+  "username": "moderator",
+  "roles": ["USER", "ADMIN"]
+}
 ```
 
-Exemplo de resposta para uma consulta sem autenticação:
+| Campo | Tipo JSON | Obrigatório na resposta 200 | Descrição |
+|-------|-----------|-----------------------------|-----------|
+| `username` | String | Sim | Nome da identidade autenticada, obtido de `Authentication.getName()` |
+| `roles` | Array de strings | Sim | Papéis públicos reconhecidos presentes nas autoridades da autenticação atual |
+
+O campo `username` preserva a representação anterior. A inclusão de `roles` é uma extensão aditiva da resposta bem-sucedida, não uma mudança no endpoint ou no mecanismo de autenticação.
+
+#### Representação de roles
+
+Os valores públicos reconhecidos são:
+
+| Autoridade interna do Spring Security | Papel público |
+|--------------------------------------|---------------|
+| `ROLE_USER` | `USER` |
+| `ROLE_ADMIN` | `ADMIN` |
+
+O contrato de `roles` estabelece:
+
+- array JSON sempre presente, não nulo, na resposta de sucesso;
+- somente valores públicos `USER` e `ADMIN`, sensíveis a maiúsculas e minúsculas;
+- nenhum prefixo `ROLE_`;
+- ausência de duplicidades e ordenação determinística: `USER` antes de `ADMIN` quando ambos existem;
+- somente papéis correspondentes às autoridades reconhecidas da autenticação atual; não são inferidos papéis ausentes;
+- autoridades desconhecidas ou que não correspondam aos valores reconhecidos não integram a resposta;
+- array vazio quando não houver autoridades reconhecidas.
+
+O `IdentityUserDetailsService` estabelece `ROLE_USER` para uma conta regular e `ROLE_USER` e `ROLE_ADMIN` para uma conta ADMIN. O controller não deriva papéis a partir do nome de usuário, do cookie, de dados enviados pelo cliente ou de uma nova consulta ao banco. O campo corresponde às autoridades da autenticação atual, não necessariamente ao estado persistido da conta depois de uma alteração externa ao contexto da sessão.
+
+Os testes de mapeamento incluem autenticações sintéticas: se apenas `ROLE_ADMIN` estiver presente, o resultado é `["ADMIN"]`; se apenas autoridades desconhecidas estiverem presentes, o resultado é `[]`. Esses cenários não constituem novos tipos de contas do Metopa, e um array vazio em uma resposta 200 não significa ausência de autenticação.
+
+Não há neste contrato gerenciamento de papéis, alteração de autoridades de uma sessão existente, atualização automática do contexto autenticado por mudanças no banco ou exposição de credenciais, hashes ou identificadores de sessão.
+
+#### Resposta sem autenticação
+
+```http
+401 Unauthorized
+Content-Type: application/problem+json
+```
 
 ```json
 {
@@ -586,9 +634,13 @@ Exemplo de resposta para uma consulta sem autenticação:
 }
 ```
 
-O cliente deve utilizar esse endpoint para verificar o estado efetivo da autenticação.
+A resposta de erro mantém o contrato anterior e não inclui `username` nem `roles`.
 
-A presença de `JSESSIONID` não substitui essa verificação. Um identificador de sessão anterior à rotação no login ou invalidado após o logout não permite recuperar a autenticação anterior.
+#### Uso do contrato
+
+O cliente deve utilizar esse endpoint para verificar o estado efetivo da autenticação e obter os papéis reconhecidos para navegação e apresentação. A presença de `JSESSIONID` não substitui essa verificação. Um identificador anterior à rotação no login ou invalidado após o logout não permite recuperar a autenticação anterior.
+
+A API não concede permissões a partir do campo JSON retornado. A autorização é verificada no backend para cada requisição protegida, incluindo a exigência de `ROLE_ADMIN` nos endpoints administrativos. O frontend não deve enviar `roles` como prova de autorização nem inferir autoridade administrativa pela presença de uma sessão autenticada.
 
 ### 1.5. Logout
 
@@ -663,7 +715,7 @@ Preservar o novo cookie (HttpOnly; SameSite=Lax)
         ↓
 GET /api/auth/me
         ↓
-200 OK
+200 OK + username + roles
         ↓
 GET /api/auth/csrf
         ↓
@@ -684,6 +736,8 @@ O cliente é responsável por:
 
 - preservar corretamente os cookies de sessão, aceitando o novo identificador após o login;
 - não utilizar o cookie como substituto da consulta ao estado autenticado;
+- recuperar `username` e `roles` pelo contrato de consulta da autenticação atual;
+- utilizar os papéis retornados somente para navegação e apresentação, sem substituir as verificações do backend;
 - utilizar o formato de requisição esperado por cada endpoint;
 - obter e enviar o token CSRF nas operações protegidas;
 - atualizar o token após mudanças no contexto de autenticação;
@@ -2796,7 +2850,9 @@ A restauração administrativa altera a visibilidade para `PUBLIC`, sem modifica
 
 O Spring Security diferencia os papéis `USER` e `ADMIN`.
 
-Os endpoints `/api/admin/**` são protegidos por `ROLE_ADMIN`.
+Os endpoints `/api/admin/**` são protegidos por `hasRole("ADMIN")`, associado à autoridade efetiva `ROLE_ADMIN`.
+
+A resposta de `GET /api/auth/me` representa essa autoridade por meio do papel público `ADMIN` quando presente na autenticação atual. A representação não concede privilégios, não altera a cadeia de segurança e não substitui a verificação da autoridade no endpoint protegido.
 
 Uma requisição anônima a um endpoint administrativo pode retornar `401 Unauthorized` quando não for anteriormente rejeitada pela proteção CSRF.
 
@@ -2948,6 +3004,25 @@ A persistência da autenticação após recarregamento deve ser confirmada por `
 
 A configuração de HTTPS, Secure e a política de cookies para uma eventual topologia de implantação diferente serão avaliadas antes de deployment.
 
+### Identidade autenticada e navegação protegida
+
+A extensão `feature/current-user-roles` fornece o contrato necessário à quarta branch do M03 — HTTP and Authentication do frontend, `feature/protected-navigation`. Essa branch foi criada a partir de `04a9398` em 26/12/2026 e está pausada na verificação de contrato até a publicação da referência planejada `backend-mvp-v0.1.4`.
+
+A consulta `GET /api/auth/me` retorna `username` e `roles` em caso de sucesso, conforme a seção 1.4. O cliente deve considerar o novo campo na recuperação da identidade após login e recarregamento da página.
+
+| Resultado da consulta | Significado para a navegação |
+|-----------------------|------------------------------|
+| 200 com `roles: ["USER"]` | Sessão autenticada regular; não apresenta acesso administrativo |
+| 200 com `roles: ["USER", "ADMIN"]` | Sessão autenticada com autoridade administrativa |
+| 200 sem o papel público `ADMIN` na lista válida | Não concede navegação administrativa |
+| 401 com resposta de segurança | Autenticação obrigatória |
+
+O cliente deverá validar o contrato recebido, sem inferir privilégios a partir de username, do cookie ou de uma resposta incompleta. A regra para apresentação de acesso administrativo considera a presença exata de `ADMIN` no array válido de papéis. O backend continua responsável por aplicar suas regras de autorização e de propriedade, inclusive quando uma rota ou requisição é acessada diretamente.
+
+Uma resposta 403 de um recurso administrativo não implica automaticamente perda da sessão autenticada. O cliente deve apresentar acesso negado conforme o contexto, sem pressupor logout ou falha CSRF.
+
+A futura navegação após login deverá utilizar destinos internos seguros, sem delegar autorização ao mecanismo de roteamento. A implementação e a validação dos componentes do frontend seguem no repositório independente; esta extensão do backend foi validada através de testes e do JAR com clientes HTTP reais.
+
 ### Gerenciamento de CSRF
 
 O cliente deve obter o token através de:
@@ -3063,6 +3138,29 @@ A validação operacional com o JAR executável, banco `metopa_test` e storage t
 A integração com o frontend no commit `04a9398` também foi validada pelo Chrome DevTools, utilizando o proxy local do Vite. Foram confirmados a emissão e o armazenamento de `JSESSIONID` com HttpOnly, Path=/ e SameSite=Lax, o cadastro, o login, a rotação com preservação dos atributos, a recuperação da sessão após recarregamento e o logout. O usuário permaneceu desautenticado após recarregar a página depois do logout.
 
 Não foi necessário modificar o frontend, os contratos de cadastro e login, as regras de CSRF ou os contratos de respostas estruturadas. A validação está restrita à integração local atual; não demonstra o comportamento de todas as topologias de implantação cross-site.
+
+A extensão do contrato do usuário autenticado introduziu seis testes em `CurrentUserRolesIntegrationTests`, utilizando MockMvc e o contexto completo da aplicação. Cinco falharam antes da implementação especificamente pela ausência de `$.roles`, enquanto a consulta anônima manteve 401. Após a extensão do DTO e do controller, os seis passaram, incluindo os cenários de conta regular, conta administrativa, ordenação, duplicidades, autoridades desconhecidas e ausência de inferência de papéis. As verificações de regressão relacionadas também passaram. A suíte completa em 26/12/2026 totalizou 530 testes aprovados.
+
+A validação operacional da extensão foi realizada com o JAR executável, PostgreSQL em `metopa_test`, storage temporário e sessões HTTP independentes de duas contas sintéticas. Ambas foram cadastradas pela API com papel USER; uma delas foi preparada como ADMIN somente no banco de testes, antes do login.
+
+| Cenário | Resultado observado |
+|---------|--------------------|
+| Consulta anônima e login sem CSRF | 401 e 403, respectivamente |
+| Cadastro das duas contas | 201 |
+| Login USER e ADMIN | 200; rotação do identificador em ambas as sessões |
+| Consulta USER em `GET /api/auth/me` | 200, `username` e `roles: ["USER"]` |
+| Consulta ADMIN em `GET /api/auth/me` | 200, `username` e `roles: ["USER", "ADMIN"]` |
+| USER em `GET /api/admin/moderation/reports?page=0&size=10` | 403, mantendo sua sessão autenticada |
+| ADMIN no mesmo endpoint | 200 |
+| Reutilização dos identificadores anteriores ao login | 401 |
+| Logout sem CSRF, para ambas as contas | 403; identidade e papéis preservados |
+| Logout válido e consulta posterior | 200 e 401, respectivamente |
+| Reutilização do identificador invalidado pelo logout | 401 |
+| Sessão ADMIN após logout USER | 200, `roles: ["USER", "ADMIN"]` |
+
+Os atributos HttpOnly, Path=/ e SameSite=Lax foram confirmados na emissão inicial e após a rotação dos cookies. As duas contas temporárias foram removidas de `metopa_test`, com confirmação de zero registros remanescentes para a validação. Não foram modificadas as exigências de CSRF, a configuração de segurança, os contratos de erro, o modelo de contas ou o schema.
+
+Esses resultados demonstram a extensão do contrato no backend e sua correspondência com as regras administrativas existentes. A integração com os novos componentes de navegação protegida do frontend ainda será realizada na respectiva branch.
 
 A estratégia detalhada de validação está documentada em [Testes](TESTING.md).
 
